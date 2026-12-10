@@ -1,0 +1,1310 @@
+"""Electronics Datasheet & Pinout RAG Store for grounded SLM firmware & circuit generation."""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+
+COMPONENT_CATEGORIES: list[dict[str, str]] = [
+    {"id": "microcontrollers", "name": "Microcontrollers", "description": "Wi-Fi/BLE SoCs, dual-core MCUs, and motor-control processors with exact GPIO/bus maps."},
+    {"id": "sensors", "name": "Sensors", "description": "CO₂, temperature/humidity, 6-axis IMUs, power monitors, ToF, and magnetic encoders."},
+    {"id": "displays", "name": "Displays", "description": "I2C OLEDs and high-speed SPI IPS TFT panels with verified driver libraries."},
+    {"id": "actuators-motors", "name": "Actuators & Motors", "description": "Integrated 3-phase FOC motor drivers and silent stepper drivers."},
+    {"id": "power", "name": "Power", "description": "USB-PD buck-boost converters, Li-Ion chargers, LDOs, and load MOSFETs."},
+    {"id": "communication", "name": "Communication", "description": "Hardwired Ethernet, CAN-FD transceivers, and RS-485 bus interfaces."},
+    {"id": "leds-addressable", "name": "LEDs & Addressable", "description": "Single-wire RGB LEDs and buffered high-current status rings."},
+    {"id": "input", "name": "Input", "description": "Quadrature encoders, tactile switches, and debounced user controls."},
+    {"id": "passives-discretes", "name": "Passives & Discretes", "description": "I2C pull-up networks, MLCC decoupling caps, and shunt resistors."},
+]
+
+
+@dataclass
+class ComponentRecord:
+    """Verified hardware component datasheet & firmware grounding record."""
+
+    slug: str
+    part_number: str
+    name: str
+    manufacturer: str
+    category: str
+    accent: str
+    short_summary: str
+    interface: str
+    i2c_address: str | None
+    voltage_range: str
+    supply_v: float
+    logic_v: float
+    current_typ_ma: float
+    current_peak_ma: float
+    theta_ja_c_per_w: float
+    max_junction_c: float
+    package: str
+    library_name: str
+    library_include: str
+    pinout: list[dict[str, str]]
+    wiring: dict[str, list[dict[str, str]]]
+    code_snippets: dict[str, str]
+    rules_do: list[str]
+    rules_dont: list[str]
+    specs: list[dict[str, str]]
+    common_mistakes: list[dict[str, str]]
+    faqs: list[dict[str, str]]
+    related_slugs: list[str] = field(default_factory=list)
+    keywords: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "slug": self.slug,
+            "part_number": self.part_number,
+            "name": self.name,
+            "manufacturer": self.manufacturer,
+            "category": self.category,
+            "accent": self.accent,
+            "short_summary": self.short_summary,
+            "interface": self.interface,
+            "i2c_address": self.i2c_address,
+            "voltage_range": self.voltage_range,
+            "supply_v": self.supply_v,
+            "logic_v": self.logic_v,
+            "current_typ_ma": self.current_typ_ma,
+            "current_peak_ma": self.current_peak_ma,
+            "theta_ja_c_per_w": self.theta_ja_c_per_w,
+            "max_junction_c": self.max_junction_c,
+            "package": self.package,
+            "library_name": self.library_name,
+            "library_include": self.library_include,
+            "pinout": self.pinout,
+            "wiring": self.wiring,
+            "code_snippets": self.code_snippets,
+            "rules_do": self.rules_do,
+            "rules_dont": self.rules_dont,
+            "specs": self.specs,
+            "common_mistakes": self.common_mistakes,
+            "faqs": self.faqs,
+            "related_slugs": self.related_slugs,
+        }
+
+    def to_rag_chunk(self) -> str:
+        """Compact grounded prompt snippet injected into NVIDIA NIM SLM context."""
+        pins = "; ".join(f"{p['pin']} ({p['function']}, {p['type']})" for p in self.pinout[:6])
+        dos = " | ".join(self.rules_do[:3])
+        donts = " | ".join(self.rules_dont[:2])
+        return (
+            f"[{self.part_number}] {self.name} ({self.category})\n"
+            f"  Interface: {self.interface}"
+            + (f" | I2C Addr: {self.i2c_address}" if self.i2c_address else "")
+            + f" | Supply: {self.voltage_range} (Logic {self.logic_v}V) | I_typ={self.current_typ_ma}mA, I_peak={self.current_peak_ma}mA\n"
+            f"  PlatformIO Lib: \"{self.library_name}\" | Header: {self.library_include}\n"
+            f"  Pins: {pins}\n"
+            f"  DO: {dos}\n"
+            f"  DON'T: {donts}"
+        )
+
+
+COMPONENTS: list[ComponentRecord] = [
+    ComponentRecord(
+        slug="esp32-c3-supermini",
+        part_number="ESP32-C3FH4",
+        name="ESP32-C3 Wi-Fi & BLE 5 MCU",
+        manufacturer="Espressif Systems",
+        category="microcontrollers",
+        accent="coral",
+        short_summary="Single-core 160 MHz RISC-V MCU with integrated 2.4 GHz Wi-Fi, BLE 5.0, USB-Serial/JTAG on GPIO18/GPIO19, and flexible I2C/SPI GPIO matrix.",
+        interface="USB-CDC / I2C / SPI / UART",
+        i2c_address=None,
+        voltage_range="3.0V – 3.6V (5V USB via LDO)",
+        supply_v=3.3,
+        logic_v=3.3,
+        current_typ_ma=42.0,
+        current_peak_ma=335.0,
+        theta_ja_c_per_w=42.0,
+        max_junction_c=105.0,
+        package="QFN-32 (5x5mm) / Module",
+        library_name="espressif32 (Arduino Framework)",
+        library_include="#include <Arduino.h>",
+        pinout=[
+            {"pin": "GPIO8", "function": "I2C SDA (recommended)", "type": "GPIO / I2C"},
+            {"pin": "GPIO9", "function": "I2C SCL / Boot strapping (pull-up required)", "type": "GPIO / Boot"},
+            {"pin": "GPIO6", "function": "SPI MOSI / Alt SDA", "type": "GPIO / SPI"},
+            {"pin": "GPIO7", "function": "SPI SS / Alt SCL", "type": "GPIO / SPI"},
+            {"pin": "GPIO18/19", "function": "Native USB D- / D+ (Serial/JTAG)", "type": "USB"},
+            {"pin": "GPIO2", "function": "ADC1_CH2 / Strapping pin", "type": "ADC / Strapping"},
+            {"pin": "3V3", "function": "3.3V Regulated Power Rail", "type": "Power"},
+            {"pin": "GND", "function": "Common Ground Reference", "type": "Ground"},
+        ],
+        wiring={
+            "Arduino Uno": [
+                {"signal": "Note", "target": "Standalone MCU — pair directly with sensors over 3.3V buses"},
+            ],
+            "ESP32 DevKit V1": [
+                {"signal": "SDA / SCL", "target": "GPIO8 / GPIO9 with 4.7k pull-up resistors to 3V3"},
+                {"signal": "USB CDC", "target": "GPIO18 (D-) and GPIO19 (D+) directly to USB-C receptacle (22R series optional)"},
+            ],
+            "Raspberry Pi Pico": [
+                {"signal": "UART Link", "target": "GPIO21 (TX) -> GP1 (RX), GPIO20 (RX) -> GP0 (TX), common GND"},
+            ],
+        },
+        code_snippets={
+            "ESP32 DevKit V1": """#include <Arduino.h>
+#include <Wire.h>
+
+constexpr int PIN_SDA = 8;
+constexpr int PIN_SCL = 9;
+
+void setup() {
+  Serial.begin(115200);
+  Wire.begin(PIN_SDA, PIN_SCL);
+  Wire.setClock(100000);
+  Serial.println("[ESP32-C3] I2C Bus Ready");
+}
+
+void loop() {
+  delay(1000);
+}""",
+            "Arduino Uno": """// Use ESP32-C3 directly in PlatformIO with board = esp32-c3-devkitm-1""",
+            "Raspberry Pi Pico": """// Use ESP32-C3 directly in PlatformIO with board = esp32-c3-devkitm-1""",
+        },
+        rules_do=[
+            "Add 10 uF + 100 nF ceramic decoupling close to VDD3P3 pins to absorb 335 mA Wi-Fi TX bursts.",
+            "Keep GPIO9 pulled high at boot for normal SPI flash execution mode (pull low only during UART/USB bootloader entry).",
+            "Always specify Wire.begin(SDA, SCL) explicitly on ESP32-C3.",
+        ],
+        rules_dont=[
+            "Never drive ESP32-C3 GPIO pins with 5V signals; pins are 3.3V only.",
+            "Never leave EN/CHIP_PU floating; use a 10 kOhm pull-up to 3V3 and 1 uF cap to GND.",
+        ],
+        specs=[
+            {"label": "CPU Core", "value": "32-bit RISC-V @ 160 MHz", "cite": "Espressif ESP32-C3 Datasheet v1.9"},
+            {"label": "SRAM / Flash", "value": "400 KB SRAM / 4 MB embedded", "cite": "Sec. 1.2 Features"},
+            {"label": "RF TX Peak Current", "value": "335 mA @ 802.11b +20 dBm", "cite": "Sec. 4.6 Current Consumption"},
+            {"label": "Logic Level", "value": "3.3 V LVCMOS (non-5V tolerant)", "cite": "Absolute Max Ratings"},
+        ],
+        common_mistakes=[
+            {"title": "Missing USB CDC flag in PlatformIO", "detail": "On ESP32-C3 native USB, Serial prints disappear unless -DARDUINO_USB_CDC_ON_BOOT=1 is enabled in build_flags."},
+            {"title": "Under-rated LDO brownout on Wi-Fi init", "detail": "Using a 150 mA LDO causes Brownout Detector resets during RF calibration; size LDO >= 500 mA."},
+        ],
+        faqs=[
+            {"q": "Which pins should I use for I2C on ESP32-C3?", "a": "GPIO8 (SDA) and GPIO9 (SCL) or GPIO6/GPIO7 work cleanly; initialize explicitly via Wire.begin(sda, scl)."},
+            {"q": "Does ESP32-C3 need an external CP2102 USB bridge?", "a": "No. Native USB-Serial/JTAG on GPIO18/GPIO19 allows direct USB-C flashing and logging."},
+        ],
+        related_slugs=["scd41-co2-sensor", "sht40-temp-humidity", "ssd1306-oled-128x64", "ap2112k-3v3-ldo"],
+        keywords=["esp32", "esp32-c3", "wifi", "ble", "risc-v", "monitor", "co2", "iot", "mcu"],
+    ),
+    ComponentRecord(
+        slug="scd41-co2-sensor",
+        part_number="SCD41-D-R2",
+        name="Sensirion SCD41 CO₂ Sensor",
+        manufacturer="Sensirion",
+        category="sensors",
+        accent="mint",
+        short_summary="True photoacoustic NDIR CO₂ sensor (400–5000 ppm) with integrated SHT4x-class temperature & humidity compensation over I2C address 0x62.",
+        interface="I2C (up to 400 kHz, clock stretching unused)",
+        i2c_address="0x62",
+        voltage_range="2.4V – 5.5V",
+        supply_v=3.3,
+        logic_v=3.3,
+        current_typ_ma=18.0,
+        current_peak_ma=205.0,
+        theta_ja_c_per_w=65.0,
+        max_junction_c=70.0,
+        package="DFN-20 (10.1 x 10.1 x 6.5 mm)",
+        library_name="sensirion/Sensirion I2C SCD4x@^0.4.0",
+        library_include="#include <SensirionI2CScd4x.h>",
+        pinout=[
+            {"pin": "VDD / VDDH", "function": "2.4V–5.5V Sensor & IR Emitter Supply", "type": "Power"},
+            {"pin": "GND", "function": "Common Ground Reference", "type": "Ground"},
+            {"pin": "SDA", "function": "I2C Bidirectional Data (0x62)", "type": "I2C Data"},
+            {"pin": "SCL", "function": "I2C Clock Input (pull-up required)", "type": "I2C Clock"},
+        ],
+        wiring={
+            "Arduino Uno": [
+                {"signal": "VDD", "target": "5V or 3.3V (add 10 uF bulk cap right at VDDH)"},
+                {"signal": "GND", "target": "GND"},
+                {"signal": "SDA", "target": "A4 (SDA) with 4.7k pull-up"},
+                {"signal": "SCL", "target": "A5 (SCL) with 4.7k pull-up"},
+            ],
+            "ESP32 DevKit V1": [
+                {"signal": "VDD", "target": "3V3 (ensure LDO supplies >= 250 mA peak)"},
+                {"signal": "GND", "target": "GND"},
+                {"signal": "SDA", "target": "GPIO21 (or GPIO6/GPIO8 on C3)"},
+                {"signal": "SCL", "target": "GPIO22 (or GPIO7/GPIO9 on C3)"},
+            ],
+            "Raspberry Pi Pico": [
+                {"signal": "VDD", "target": "3V3(OUT)"},
+                {"signal": "GND", "target": "GND"},
+                {"signal": "SDA", "target": "GP4 (I2C0 SDA)"},
+                {"signal": "SCL", "target": "GP5 (I2C0 SCL)"},
+            ],
+        },
+        code_snippets={
+            "ESP32 DevKit V1": """#include <Arduino.h>
+#include <Wire.h>
+#include <SensirionI2CScd4x.h>
+
+SensirionI2CScd4x scd4x;
+
+void setup() {
+  Serial.begin(115200);
+  Wire.begin(6, 7);
+  scd4x.begin(Wire);
+  scd4x.stopPeriodicMeasurement();
+  delay(500);
+  uint16_t err = scd4x.startPeriodicMeasurement();
+  if (err) Serial.printf("SCD41 start error: %u\\n", err);
+}
+
+void loop() {
+  uint16_t co2 = 0;
+  float temp = 0.0f, hum = 0.0f;
+  bool ready = false;
+  if (scd4x.getDataReadyFlag(ready) == 0 && ready) {
+    if (scd4x.readMeasurement(co2, temp, hum) == 0 && co2 > 0) {
+      Serial.printf("CO2: %u ppm | Temp: %.2f C | RH: %.1f %%\\n", co2, temp, hum);
+    }
+  }
+  delay(500);
+}""",
+            "Arduino Uno": """#include <Wire.h>
+#include <SensirionI2CScd4x.h>
+SensirionI2CScd4x scd4x;
+void setup() {
+  Serial.begin(115200);
+  Wire.begin();
+  scd4x.begin(Wire);
+  scd4x.stopPeriodicMeasurement();
+  scd4x.startPeriodicMeasurement();
+}
+void loop() {
+  uint16_t co2; float t, h; bool ready = false;
+  if (!scd4x.getDataReadyFlag(ready) && ready && !scd4x.readMeasurement(co2, t, h)) {
+    Serial.println(co2);
+  }
+  delay(5000);
+}""",
+            "Raspberry Pi Pico": """#include <Wire.h>
+#include <SensirionI2CScd4x.h>
+SensirionI2CScd4x scd4x;
+void setup() {
+  Serial.begin(115200);
+  Wire.setSDA(4); Wire.setSCL(5); Wire.begin();
+  scd4x.begin(Wire);
+  scd4x.startPeriodicMeasurement();
+}
+void loop() {
+  uint16_t co2; float t, h;
+  if (scd4x.readMeasurement(co2, t, h) == 0) Serial.println(co2);
+  delay(5000);
+}""",
+        },
+        rules_do=[
+            "Place 100 nF + 10 uF ceramic decoupling right next to VDD/VDDH to handle 205 mA IR LED pulses every 5 seconds.",
+            "Call stopPeriodicMeasurement() and wait 500 ms before issuing startPeriodicMeasurement() or serial reads.",
+            "Keep SCD41 thermally isolated from MCU/charger heat sources or set temperature offset via setTemperatureOffset().",
+        ],
+        rules_dont=[
+            "Never query measurements more frequently than 5 seconds in standard periodic mode without checking getDataReadyFlag().",
+            "Never route high-current traces under the SCD41 acoustic membrane or cover the top dust filter.",
+        ],
+        specs=[
+            {"label": "Measurement Range", "value": "400 – 5000 ppm (SCD41)", "cite": "Sensirion SCD4x Datasheet v1.4"},
+            {"label": "Accuracy", "value": "±(40 ppm + 5% MV) (400–5000 ppm)", "cite": "Table 1 Specifications"},
+            {"label": "Peak Pulse Current", "value": "205 mA @ 3.3V (IR LED pulse)", "cite": "Electrical Spec"},
+            {"label": "I2C Address", "value": "0x62 (fixed)", "cite": "Sec. 3 I2C Communication"},
+        ],
+        common_mistakes=[
+            {"title": "Forgotten stopPeriodicMeasurement() on soft reset", "detail": "Most commands return NACK if periodic mode is still running after MCU reboot; stop and delay 500 ms in setup()."},
+            {"title": "Self-heating skewed temperature readings", "detail": "Mounting SCD41 next to a linear LDO or ESP32 RF shield elevates internal temp by 3–6°C."},
+        ],
+        faqs=[
+            {"q": "Is 0x62 configurable on SCD41?", "a": "No, SCD41 has a fixed 7-bit I2C address 0x62."},
+            {"q": "Why does reading fail immediately after power-on?", "a": "SCD41 takes 5 seconds per periodic sample interval; poll getDataReadyFlag() before calling readMeasurement()."},
+        ],
+        related_slugs=["sht40-temp-humidity", "ssd1306-oled-128x64", "esp32-c3-supermini"],
+        keywords=["scd41", "co2", "carbon dioxide", "air quality", "sensirion", "i2c", "0x62"],
+    ),
+    ComponentRecord(
+        slug="sht40-temp-humidity",
+        part_number="SHT40-AD1B",
+        name="Sensirion SHT40 Temp & Humidity Sensor",
+        manufacturer="Sensirion",
+        category="sensors",
+        accent="sky",
+        short_summary="High-accuracy digital temperature (±0.2°C) and relative humidity (±1.8% RH) sensor on I2C 0x44 with sub-microamp sleep current.",
+        interface="I2C (up to 1 MHz)",
+        i2c_address="0x44",
+        voltage_range="1.08V – 3.6V",
+        supply_v=3.3,
+        logic_v=3.3,
+        current_typ_ma=0.45,
+        current_peak_ma=5.0,
+        theta_ja_c_per_w=110.0,
+        max_junction_c=125.0,
+        package="DFN-4 (1.5 x 1.5 mm)",
+        library_name="sensirion/Sensirion I2C SHT4x@^1.0.0",
+        library_include="#include <SensirionI2CSht4x.h>",
+        pinout=[
+            {"pin": "VDD", "function": "1.08V–3.6V Regulated Supply (NOT 5V tolerant)", "type": "Power"},
+            {"pin": "GND", "function": "Ground Reference", "type": "Ground"},
+            {"pin": "SDA", "function": "I2C Data (0x44)", "type": "I2C Data"},
+            {"pin": "SCL", "function": "I2C Clock", "type": "I2C Clock"},
+        ],
+        wiring={
+            "Arduino Uno": [
+                {"signal": "VDD", "target": "3.3V ONLY (needs 5V->3.3V level shifter for Uno SDA/SCL)"},
+                {"signal": "SDA / SCL", "target": "A4 / A5 via bidirectional BSS138 level shifter"},
+            ],
+            "ESP32 DevKit V1": [
+                {"signal": "VDD", "target": "3V3"},
+                {"signal": "SDA / SCL", "target": "GPIO6 / GPIO7 (shared I2C bus with 4.7k pull-ups)"},
+            ],
+            "Raspberry Pi Pico": [
+                {"signal": "VDD", "target": "3V3(OUT)"},
+                {"signal": "SDA / SCL", "target": "GP4 / GP5"},
+            ],
+        },
+        code_snippets={
+            "ESP32 DevKit V1": """#include <SensirionI2CSht4x.h>
+SensirionI2CSht4x sht4x;
+void setup() {
+  Wire.begin(6, 7);
+  sht4x.begin(Wire);
+}
+void loop() {
+  float t = 0, rh = 0;
+  sht4x.measureHighPrecision(t, rh);
+  delay(1000);
+}""",
+            "Arduino Uno": """// Connect via 3.3V logic level shifter to Wire""",
+            "Raspberry Pi Pico": """#include <SensirionI2CSht4x.h>""",
+        },
+        rules_do=[
+            "Place thermal relief cutouts around SHT40 on the PCB to block conductive heat from voltage regulators.",
+            "Pair 4.7 kOhm I2C pull-ups cleanly to 3.3V when sharing the bus with SCD41 (0x62) and SSD1306 (0x3C).",
+        ],
+        rules_dont=[
+            "Never power bare SHT40 from 5V — absolute max VDD is 3.6V.",
+        ],
+        specs=[
+            {"label": "RH / Temp Accuracy", "value": "±1.8% RH / ±0.2°C", "cite": "Sensirion SHT4x Datasheet"},
+            {"label": "Supply Voltage", "value": "1.08V – 3.6V", "cite": "Abs Max Ratings"},
+            {"label": "I2C Address", "value": "0x44 (AD1B variant)", "cite": "Ordering Code"},
+        ],
+        common_mistakes=[
+            {"title": "Direct 5V wiring", "detail": "Connecting bare SHT40 VDD to 5V permanently damages the silicon sensor."},
+        ],
+        faqs=[
+            {"q": "Can SHT40 share the same I2C bus with SCD41?", "a": "Yes! SHT40 uses 0x44 and SCD41 uses 0x62 with zero address collision."},
+        ],
+        related_slugs=["scd41-co2-sensor", "esp32-c3-supermini", "ssd1306-oled-128x64"],
+        keywords=["sht40", "temperature", "humidity", "sensirion", "i2c", "0x44"],
+    ),
+    ComponentRecord(
+        slug="ssd1306-oled-128x64",
+        part_number="SSD1306-0.96-I2C",
+        name="0.96\" SSD1306 OLED Display (128×64)",
+        manufacturer="Solomon Systech / Generic",
+        category="displays",
+        accent="butter",
+        short_summary="Crisp monochrome 128×64 OLED display with integrated charge pump, I2C address 0x3C, and ultra-fast 400 kHz framebuffer refresh.",
+        interface="I2C (400 kHz)",
+        i2c_address="0x3C",
+        voltage_range="3.3V – 5.0V",
+        supply_v=3.3,
+        logic_v=3.3,
+        current_typ_ma=14.0,
+        current_peak_ma=28.0,
+        theta_ja_c_per_w=75.0,
+        max_junction_c=85.0,
+        package="0.96\" PCB Module (4-pin I2C)",
+        library_name="adafruit/Adafruit SSD1306@^2.5.10",
+        library_include="#include <Adafruit_GFX.h>\n#include <Adafruit_SSD1306.h>",
+        pinout=[
+            {"pin": "VCC", "function": "3.3V–5V Power Input", "type": "Power"},
+            {"pin": "GND", "function": "Ground", "type": "Ground"},
+            {"pin": "SCL", "function": "I2C Clock", "type": "I2C Clock"},
+            {"pin": "SDA", "function": "I2C Data (0x3C)", "type": "I2C Data"},
+        ],
+        wiring={
+            "Arduino Uno": [
+                {"signal": "VCC / GND", "target": "5V / GND"},
+                {"signal": "SDA / SCL", "target": "A4 / A5"},
+            ],
+            "ESP32 DevKit V1": [
+                {"signal": "VCC / GND", "target": "3V3 / GND"},
+                {"signal": "SDA / SCL", "target": "GPIO6 / GPIO7"},
+            ],
+            "Raspberry Pi Pico": [
+                {"signal": "VCC / GND", "target": "3V3 / GND"},
+                {"signal": "SDA / SCL", "target": "GP4 / GP5"},
+            ],
+        },
+        code_snippets={
+            "ESP32 DevKit V1": """#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+Adafruit_SSD1306 oled(128, 64, &Wire, -1);
+void setup() {
+  Wire.begin(6, 7);
+  oled.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  oled.clearDisplay();
+  oled.setTextColor(SSD1306_WHITE);
+  oled.setCursor(0, 0);
+  oled.println("CO2: 418 ppm");
+  oled.display();
+}
+void loop() {}""",
+            "Arduino Uno": """// Standard oled.begin(SSD1306_SWITCHCAPVCC, 0x3C)""",
+            "Raspberry Pi Pico": """// Wire.setSDA(4); Wire.setSCL(5); Wire.begin();""",
+        },
+        rules_do=[
+            "Always pass SSD1306_SWITCHCAPVCC unless you supply an external 7.5V panel voltage.",
+            "Call oled.display() after drawing; Adafruit_SSD1306 buffers pixels in MCU RAM.",
+        ],
+        rules_dont=[
+            "Never instantiate two SSD1306 objects at 0x3C without an I2C mux.",
+        ],
+        specs=[
+            {"label": "Resolution", "value": "128 × 64 pixels monochrome", "cite": "SSD1306 Rev 1.1"},
+            {"label": "I2C Address", "value": "0x3C (or 0x3D via SA0 resistor)", "cite": "Module PCB"},
+            {"label": "Framebuffer RAM", "value": "1,024 bytes", "cite": "Adafruit_SSD1306"},
+        ],
+        common_mistakes=[
+            {"title": "Forgetting display.display()", "detail": "Graphics primitives draw into RAM only; screen stays blank until display() flushes over I2C."},
+        ],
+        faqs=[
+            {"q": "Why does my screen show static noise?", "a": "Height parameter mismatch (64 vs 32) or wrong I2C address (0x3C vs 0x3D)."},
+        ],
+        related_slugs=["esp32-c3-supermini", "scd41-co2-sensor", "sht40-temp-humidity"],
+        keywords=["oled", "ssd1306", "display", "screen", "128x64", "0x3c"],
+    ),
+    ComponentRecord(
+        slug="rp2040-pico",
+        part_number="RP2040",
+        name="Raspberry Pi RP2040 Dual Cortex-M0+",
+        manufacturer="Raspberry Pi",
+        category="microcontrollers",
+        accent="mint",
+        short_summary="Dual-core ARM Cortex-M0+ MCU at 133 MHz with 264 KB SRAM, 8 programmable PIO state machines, USB 1.1 PHY, and 2x I2C/SPI/UART.",
+        interface="USB / PIO / I2C / SPI / PWM",
+        i2c_address=None,
+        voltage_range="1.8V – 3.3V I/O (Pico VSYS 1.8–5.5V)",
+        supply_v=3.3,
+        logic_v=3.3,
+        current_typ_ma=28.0,
+        current_peak_ma=95.0,
+        theta_ja_c_per_w=48.0,
+        max_junction_c=105.0,
+        package="QFN-56 (7x7mm) / Pico DIP-40",
+        library_name="earlephilhower/arduino-pico",
+        library_include="#include <Arduino.h>",
+        pinout=[
+            {"pin": "GP4 / GP5", "function": "I2C0 SDA / SCL (default)", "type": "I2C"},
+            {"pin": "GP16-19", "function": "SPI0 RX/CSn/SCK/TX", "type": "SPI"},
+            {"pin": "GP26-28", "function": "12-bit ADC0-ADC2", "type": "ADC"},
+            {"pin": "3V3", "function": "Buck-Boost 3.3V Rail", "type": "Power"},
+        ],
+        wiring={
+            "Raspberry Pi Pico": [
+                {"signal": "I2C0", "target": "Wire.setSDA(4); Wire.setSCL(5); Wire.begin();"},
+                {"signal": "SPI0", "target": "MISO=GP16, CS=GP17, SCK=GP18, MOSI=GP19"},
+            ],
+            "ESP32 DevKit V1": [{"signal": "Note", "target": "Both are 3.3V logic compatible"}],
+            "Arduino Uno": [{"signal": "Note", "target": "RP2040 GPIO is strictly 3.3V"}],
+        },
+        code_snippets={
+            "Raspberry Pi Pico": """#include <Arduino.h>
+#include <Wire.h>
+void setup() {
+  Serial.begin(115200);
+  Wire.setSDA(4);
+  Wire.setSCL(5);
+  Wire.begin();
+}
+void loop() { delay(500); }""",
+            "ESP32 DevKit V1": """// PlatformIO board = pico""",
+            "Arduino Uno": """// PlatformIO board = pico""",
+        },
+        rules_do=[
+            "Use external QSPI flash (W25Q16/W25Q128) and a 12 MHz crystal with 27R USB D+/D- series termination.",
+            "Keep analog signals under 3.3V; ADC inputs do not have 5V tolerance.",
+        ],
+        rules_dont=[
+            "Never omit RUN pull-up or flash CS pull-up on custom RP2040 PCBs.",
+        ],
+        specs=[
+            {"label": "Architecture", "value": "Dual ARM Cortex-M0+ @ 133 MHz", "cite": "RP2040 Datasheet Sec. 1"},
+            {"label": "PIO State Machines", "value": "8 independent PIO cores", "cite": "Sec. 3 PIO"},
+            {"label": "SRAM", "value": "264 KB multi-bank", "cite": "Sec. 2.6"},
+        ],
+        common_mistakes=[
+            {"title": "ADC reference noise", "detail": "Filter ADC_VREF (3.3V) with an RC filter or LM4040 3.0V shunt reference for precision bench supplies."},
+        ],
+        faqs=[
+            {"q": "Why use RP2040 for a USB-C bench power supply?", "a": "PIO state machines, deterministic PWM, native USB-CDC SCPI/web UI, and dual-core loop separation."},
+        ],
+        related_slugs=["tps55289-buck-boost", "ina228-power-monitor", "ec11-rotary-encoder"],
+        keywords=["rp2040", "pico", "bench supply", "usb-c", "macro pad", "keyboard", "pio"],
+    ),
+    ComponentRecord(
+        slug="tps55289-buck-boost",
+        part_number="TPS55289QWRYQRQ1",
+        name="TI TPS55289 36V 8A I2C Buck-Boost",
+        manufacturer="Texas Instruments",
+        category="power",
+        accent="butter",
+        short_summary="Synchronous 4-switch buck-boost converter programmable from 0.8V to 22V in 20 mV steps over I2C (0x74), ideal for USB-PD programmable bench supplies.",
+        interface="I2C (0x74 / 0x75)",
+        i2c_address="0x74",
+        voltage_range="3.0V – 36V Input",
+        supply_v=5.0,
+        logic_v=3.3,
+        current_typ_ma=2.2,
+        current_peak_ma=8000.0,
+        theta_ja_c_per_w=34.0,
+        max_junction_c=150.0,
+        package="VQFN-HR-18 (3.5 x 3.5 mm)",
+        library_name="Wire.h (Custom Register Map 0x00-0x07)",
+        library_include="#include <Wire.h>",
+        pinout=[
+            {"pin": "VIN", "function": "3V–36V Power Input", "type": "Power"},
+            {"pin": "VOUT", "function": "Programmable Output 0.8V–22V", "type": "Power"},
+            {"pin": "SDA / SCL", "function": "I2C Control Bus (0x74)", "type": "I2C"},
+            {"pin": "VCC", "function": "Internal 5V LDO Gate Drive", "type": "Power"},
+        ],
+        wiring={
+            "Raspberry Pi Pico": [
+                {"signal": "SDA / SCL", "target": "GP4 / GP5 (pull-up to 3.3V)"},
+                {"signal": "ISP / ISN", "target": "Across 10 mOhm shunt for programmable CC current limit"},
+            ],
+            "ESP32 DevKit V1": [{"signal": "SDA / SCL", "target": "GPIO21 / GPIO22"}],
+            "Arduino Uno": [{"signal": "SDA / SCL", "target": "A4 / A5 via 3.3V level shifter"}],
+        },
+        code_snippets={
+            "Raspberry Pi Pico": """#include <Wire.h>
+constexpr uint8_t TPS55289_ADDR = 0x74;
+void setOutputVoltageMv(uint16_t mv) {
+  uint16_t code = (mv - 800) / 10; // internal VREF step
+  Wire.beginTransmission(TPS55289_ADDR);
+  Wire.write(0x00); // VREF_L
+  Wire.write(code & 0xFF);
+  Wire.write((code >> 8) & 0x07);
+  Wire.endTransmission();
+}""",
+            "ESP32 DevKit V1": """// Identical I2C register write at 0x74""",
+            "Arduino Uno": """// Identical I2C register write at 0x74""",
+        },
+        rules_do=[
+            "Keep high-di/dt SW1/SW2 buck-boost loop tightly routed on top layer with solid PGND copper pour.",
+            "Program soft output enable bit (OE) only after setting valid VREF registers and OCP limit.",
+        ],
+        rules_dont=[
+            "Never exceed 40V absolute max on VIN or SW nodes (use 4.7R + 1nF snubber if ringing > 36V).",
+        ],
+        specs=[
+            {"label": "Output Voltage", "value": "0.8V – 22V (I2C programmable)", "cite": "TI TPS55289 Datasheet"},
+            {"label": "Switch Current Limit", "value": "Up to 8 A average inductor current", "cite": "Sec. 7.3"},
+            {"label": "Efficiency", "value": "> 96% typical @ 20V / 3A", "cite": "Efficiency Curves"},
+        ],
+        common_mistakes=[
+            {"title": "Forgetting MODE register OE bit", "detail": "VOUT remains disabled until bit 7 of register 0x06 (MODE) is written HIGH."},
+        ],
+        faqs=[
+            {"q": "What is the I2C address of TPS55289?", "a": "0x74 default (or 0x75 when MODE pin strapped)."},
+        ],
+        related_slugs=["rp2040-pico", "ina228-power-monitor", "si2301cds-pfet"],
+        keywords=["tps55289", "buck-boost", "bench supply", "power supply", "usb-pd", "dc-dc"],
+    ),
+    ComponentRecord(
+        slug="ina228-power-monitor",
+        part_number="INA228AQDGSRQ1",
+        name="TI INA228 85V 20-Bit I2C Power Monitor",
+        manufacturer="Texas Instruments",
+        category="sensors",
+        accent="mint",
+        short_summary="Ultra-precise 20-bit delta-sigma current, bus voltage (up to 85V), power, energy, and charge monitor with 1 uV/bit shunt resolution.",
+        interface="I2C (0x40 – 0x4F)",
+        i2c_address="0x40",
+        voltage_range="2.7V – 5.5V",
+        supply_v=3.3,
+        logic_v=3.3,
+        current_typ_ma=0.64,
+        current_peak_ma=1.0,
+        theta_ja_c_per_w=92.0,
+        max_junction_c=150.0,
+        package="VSSOP-10",
+        library_name="robtillaart/INA228@^0.2.2",
+        library_include="#include <INA228.h>",
+        pinout=[
+            {"pin": "IN+ / IN-", "function": "Kelvin Differential Shunt Sense", "type": "Analog Sense"},
+            {"pin": "VBUS", "function": "0–85V Bus Voltage Sense", "type": "Analog Sense"},
+            {"pin": "SDA / SCL", "function": "I2C Interface (0x40)", "type": "I2C"},
+        ],
+        wiring={
+            "Raspberry Pi Pico": [{"signal": "SDA / SCL", "target": "GP4 / GP5 (3.3V)"}],
+            "ESP32 DevKit V1": [{"signal": "SDA / SCL", "target": "GPIO6 / GPIO7 (3.3V)"}],
+            "Arduino Uno": [{"signal": "SDA / SCL", "target": "A4 / A5 (5V compatible VS)"}],
+        },
+        code_snippets={
+            "Raspberry Pi Pico": """#include <INA228.h>
+INA228 ina(0x40);
+void setup() {
+  Wire.setSDA(4); Wire.setSCL(5); Wire.begin();
+  ina.begin();
+  ina.setMaxCurrentShunt(10.0, 0.010); // 10A max, 10 mOhm shunt
+}""",
+            "ESP32 DevKit V1": """#include <INA228.h>""",
+            "Arduino Uno": """#include <INA228.h>""",
+        },
+        rules_do=["Route IN+ and IN- as differential Kelvin sense traces directly from inner shunt pads."],
+        rules_dont=["Never put high current load traces through IN+/IN- vias."],
+        specs=[
+            {"label": "ADC Resolution", "value": "20-bit Delta-Sigma", "cite": "TI INA228 Datasheet"},
+            {"label": "Common-Mode Bus", "value": "-0.3V to +85V", "cite": "Abs Max Ratings"},
+        ],
+        common_mistakes=[
+            {"title": "Wrong SHUNT_CAL constant", "detail": "Leaving calibration register at default 0x1000 causes getCurrent() to read 0."},
+        ],
+        faqs=[{"q": "Why INA228 instead of INA219?", "a": "20-bit resolution captures uA sleep current and multi-amp peaks without changing ranges."}],
+        related_slugs=["tps55289-buck-boost", "rp2040-pico"],
+        keywords=["ina228", "current", "voltage", "power monitor", "bench supply", "bms"],
+    ),
+    ComponentRecord(
+        slug="stm32f405rgt6",
+        part_number="STM32F405RGT6",
+        name="STM32F405RGT6 Flight & Control MCU",
+        manufacturer="STMicroelectronics",
+        category="microcontrollers",
+        accent="coral",
+        short_summary="ARM Cortex-M4F 168 MHz MCU with single-precision FPU, DSP instructions, 1 MB Flash, 3x SPI up to 42 MHz, and hardware PID/DShot DMA timers.",
+        interface="SPI / I2C / UART / CAN / USB-FS",
+        i2c_address=None,
+        voltage_range="1.8V – 3.6V (3.3V nominal)",
+        supply_v=3.3,
+        logic_v=3.3,
+        current_typ_ma=48.0,
+        current_peak_ma=110.0,
+        theta_ja_c_per_w=46.0,
+        max_junction_c=105.0,
+        package="LQFP-64 (10 x 10 mm)",
+        library_name="ststm32 (Arduino / HAL)",
+        library_include="#include <Arduino.h>\n#include <SPI.h>",
+        pinout=[
+            {"pin": "PA5/6/7", "function": "SPI1 SCK/MISO/MOSI (High-Speed IMU)", "type": "SPI"},
+            {"pin": "PA11/12", "function": "USB OTG FS DM/DP", "type": "USB"},
+            {"pin": "PB6/7", "function": "I2C1 SCL/SDA / DShot Timer4", "type": "I2C / Timer"},
+            {"pin": "BOOT0", "function": "Boot mode select (10k pull-down)", "type": "Boot"},
+        ],
+        wiring={
+            "Arduino Uno": [{"signal": "Note", "target": "Dedicated STM32 flight controller MCU"}],
+            "ESP32 DevKit V1": [{"signal": "UART Link", "target": "USART3 TX/RX (PB10/PB11) for ExpressLRS / MAVLink"}],
+            "Raspberry Pi Pico": [{"signal": "SPI", "target": "Dedicated SPI1 DMA to ICM-42688-P IMU"}],
+        },
+        code_snippets={
+            "ESP32 DevKit V1": """#include <Arduino.h>
+#include <SPI.h>
+// Target STM32F405RGT6 flight controller loop at 3.2 kHz
+void setup() {
+  Serial.begin(115200);
+  SPI.begin();
+}
+void loop() {}""",
+            "Arduino Uno": """// Use env:genericSTM32F405RG in PlatformIO""",
+            "Raspberry Pi Pico": """// Use env:genericSTM32F405RG in PlatformIO""",
+        },
+        rules_do=[
+            "Place 2.2 uF low-ESR ceramic capacitors on VCAP_1 (pin 31) and VCAP_2 (pin 47) — mandatory for internal 1.2V core regulator.",
+            "Pull BOOT0 down with a 10 kOhm resistor; connect a tactile button to 3.3V for USB DFU recovery.",
+        ],
+        rules_dont=[
+            "Never omit the VCAP capacitors or the core regulator oscillates and fails to start.",
+        ],
+        specs=[
+            {"label": "Core / FPU", "value": "Cortex-M4F @ 168 MHz (210 DMIPS)", "cite": "STM32F405 Datasheet"},
+            {"label": "Flash / SRAM", "value": "1 MB Flash / 192 KB SRAM", "cite": "Memory Map"},
+        ],
+        common_mistakes=[
+            {"title": "Missing VCAP_1 / VCAP_2 2.2uF caps", "detail": "First-time custom STM32F405 boards fail to boot or enumerate SWD without both 2.2uF core bypass caps."},
+        ],
+        faqs=[{"q": "Why STM32F405 for 5-inch FPV quads?", "a": "Native Betaflight/ArduPilot target support, hardware FPU for 8 kHz gyro PID, and abundant DMA channels for bidirectional DShot."}],
+        related_slugs=["icm42688p-imu", "drv8316c-foc-driver", "ap2112k-3v3-ldo"],
+        keywords=["stm32f405", "drone", "quad", "fpv", "flight controller", "betaflight", "imu"],
+    ),
+    ComponentRecord(
+        slug="icm42688p-imu",
+        part_number="ICM-42688-P",
+        name="TDK InvenSense ICM-42688-P 6-Axis IMU",
+        manufacturer="TDK InvenSense",
+        category="sensors",
+        accent="coral",
+        short_summary="Precision 6-axis MEMS gyro + accelerometer with 24 MHz SPI interface, low-noise 2.8 mdps/sqrt(Hz), and external clock sync input.",
+        interface="SPI (up to 24 MHz) / I2C (0x68)",
+        i2c_address="0x68",
+        voltage_range="1.71V – 3.6V",
+        supply_v=3.3,
+        logic_v=3.3,
+        current_typ_ma=0.88,
+        current_peak_ma=1.5,
+        theta_ja_c_per_w=70.0,
+        max_junction_c=85.0,
+        package="LGA-14 (2.5 x 3.0 mm)",
+        library_name="bolderflight/Bolder Flight Systems InvenSense IMU@^1.0.4",
+        library_include="#include <ICM42688.h>",
+        pinout=[
+            {"pin": "VDD / VDDIO", "function": "1.8V–3.3V Core & Digital IO", "type": "Power"},
+            {"pin": "SCLK / SDI / SDO / CS", "function": "24 MHz 4-Wire SPI", "type": "SPI"},
+            {"pin": "INT1", "function": "Data-Ready Hardware Interrupt", "type": "Interrupt"},
+        ],
+        wiring={
+            "ESP32 DevKit V1": [{"signal": "SPI", "target": "SCK=18, MISO=19, MOSI=23, CS=5"}],
+            "Raspberry Pi Pico": [{"signal": "SPI0", "target": "SCK=GP18, MISO=GP16, MOSI=GP19, CS=GP17"}],
+            "Arduino Uno": [{"signal": "Note", "target": "Use 3.3V logic translation on CS/SCK/MOSI"}],
+        },
+        code_snippets={
+            "ESP32 DevKit V1": """#include <ICM42688.h>
+ICM42688 imu(SPI, 5);
+void setup() {
+  Serial.begin(115200);
+  if (imu.begin() < 0) Serial.println("IMU fail");
+}""",
+            "Raspberry Pi Pico": """#include <ICM42688.h>""",
+            "Arduino Uno": """#include <ICM42688.h>""",
+        },
+        rules_do=["Power ICM-42688-P from a quiet dedicated LDO with 100 nF + 2.2 uF bypass caps right at pin 8/5."],
+        rules_dont=["Never share the gyro LDO directly with high-noise ESC BEC switching rails."],
+        specs=[
+            {"label": "Gyro Noise Density", "value": "2.8 mdps/sqrt(Hz)", "cite": "TDK ICM-42688-P Rev 1.6"},
+            {"label": "Max SPI Clock", "value": "24 MHz", "cite": "Sec. 4.4"},
+        ],
+        common_mistakes=[{"title": "Slow I2C polling during 4kHz PID", "detail": "Always use 4-wire SPI >= 8 MHz and hardware INT1 DRDY for flight loops."}],
+        faqs=[{"q": "Should CS be pulled up?", "a": "Yes, a 10 kOhm pull-up to VDDIO prevents floating bus glitches during MCU reset."}],
+        related_slugs=["stm32f405rgt6", "ap2112k-3v3-ldo"],
+        keywords=["icm42688", "imu", "gyro", "accelerometer", "drone", "fpv", "robotics"],
+    ),
+    ComponentRecord(
+        slug="drv8316c-foc-driver",
+        part_number="DRV8316CRRGFR",
+        name="TI DRV8316C 40V 8A FOC BLDC Driver",
+        manufacturer="Texas Instruments",
+        category="actuators-motors",
+        accent="coral",
+        short_summary="Integrated 3-phase 40V MOSFET gate+stage driver with 8A peak phase current, 3x integrated current-sense amplifiers, 3.3V buck, and SPI diagnostics.",
+        interface="3x/6x PWM + SPI Diagnostics",
+        i2c_address=None,
+        voltage_range="4.5V – 35V VM",
+        supply_v=24.0,
+        logic_v=3.3,
+        current_typ_ma=8.5,
+        current_peak_ma=4000.0,
+        theta_ja_c_per_w=32.0,
+        max_junction_c=150.0,
+        package="VQFN-40 (5 x 7 mm)",
+        library_name="askuric/Simple FOC@^2.3.4",
+        library_include="#include <SimpleFOC.h>",
+        pinout=[
+            {"pin": "VM", "function": "4.5V–35V Motor Bus Supply", "type": "Power"},
+            {"pin": "OUTA/B/C", "function": "3-Phase Half-Bridge Motor Outputs", "type": "Power Out"},
+            {"pin": "INHA/B/C", "function": "3-Phase PWM Inputs (3.3V)", "type": "PWM"},
+            {"pin": "SOA/B/C", "function": "Inline Current Sense Outputs", "type": "Analog"},
+        ],
+        wiring={
+            "ESP32 DevKit V1": [{"signal": "3-PWM + CSA", "target": "INHA=GPIO25, INHB=GPIO26, INHC=GPIO27, ADC CSA"}],
+            "Raspberry Pi Pico": [{"signal": "3-PWM", "target": "GP10/GP11/GP12"}],
+            "Arduino Uno": [{"signal": "3-PWM", "target": "Pins 9/10/11 via 3.3V logic interface"}],
+        },
+        code_snippets={
+            "ESP32 DevKit V1": """#include <SimpleFOC.h>
+BLDCMotor motor = BLDCMotor(7);
+BLDCDriver3PWM driver = BLDCDriver3PWM(25, 26, 27, 14);
+void setup() {
+  driver.voltage_power_supply = 24;
+  driver.init();
+  motor.linkDriver(&driver);
+  motor.init();
+}""",
+            "Raspberry Pi Pico": """#include <SimpleFOC.h>""",
+            "Arduino Uno": """#include <SimpleFOC.h>""",
+        },
+        rules_do=[
+            "Place 100 uF electrolytic + 10 uF X7R ceramic bulk caps directly across VM and PGND.",
+            "Stitch the bottom thermal pad with >= 9 thermal vias to inner/bottom copper plane.",
+        ],
+        rules_dont=["Never disconnect a spinning phase under full inductive load without TVS bus clamping."],
+        specs=[
+            {"label": "Integrated RDS(on)", "value": "95 mOhm HS+LS total", "cite": "TI DRV8316C Datasheet"},
+            {"label": "Peak Phase Current", "value": "8 A", "cite": "Sec. 6.3"},
+        ],
+        common_mistakes=[{"title": "Unlocked SPI write protection", "detail": "Write unlock bits before updating DRV8316 OCP/gain registers over SPI."}],
+        faqs=[{"q": "Does DRV8316C need external MOSFETs?", "a": "No, all six power MOSFETs and current sense shunts are integrated on-die."}],
+        related_slugs=["stm32g431cb", "as5048a-encoder"],
+        keywords=["drv8316", "foc", "bldc", "servo", "motor", "robot joint", "actuator"],
+    ),
+    ComponentRecord(
+        slug="stm32g431cb",
+        part_number="STM32G431CBU6",
+        name="STM32G431CB Mixed-Signal Motor MCU",
+        manufacturer="STMicroelectronics",
+        category="microcontrollers",
+        accent="mint",
+        short_summary="170 MHz Cortex-M4F with dedicated hardware CORDIC trigonometry, FMAC filter math, dual 12-bit 4 MSPS ADCs, and CAN-FD.",
+        interface="CAN-FD / SPI / I2C / Complementary 3-Phase TIM1",
+        i2c_address=None,
+        voltage_range="1.71V – 3.6V",
+        supply_v=3.3,
+        logic_v=3.3,
+        current_typ_ma=36.0,
+        current_peak_ma=90.0,
+        theta_ja_c_per_w=44.0,
+        max_junction_c=105.0,
+        package="UFQFPN-48 (7 x 7 mm)",
+        library_name="askuric/Simple FOC@^2.3.4",
+        library_include="#include <SimpleFOC.h>",
+        pinout=[
+            {"pin": "PA8/PA9/PA10", "function": "TIM1_CH1/2/3 Complementary FOC PWM", "type": "PWM"},
+            {"pin": "PB8/PB9", "function": "FDCAN1 RX/TX", "type": "CAN-FD"},
+        ],
+        wiring={
+            "ESP32 DevKit V1": [{"signal": "CAN-FD", "target": "TJA1051T transceiver at 1 Mbps"}],
+            "Raspberry Pi Pico": [{"signal": "SPI", "target": "Direct SPI encoder + DRV8316C"}],
+            "Arduino Uno": [{"signal": "Note", "target": "Dedicated motor control MCU"}],
+        },
+        code_snippets={"ESP32 DevKit V1": """// PlatformIO env:genericSTM32G431CB""", "Raspberry Pi Pico": """// STM32G431CB""", "Arduino Uno": """// STM32G431CB"""},
+        rules_do=["Use hardware CORDIC + DMA-triggered ADC phase sampling synchronized to TIM1 center-aligned PWM."],
+        rules_dont=["Do not leave VREF+ floating; decouple with 1 uF + 100 nF."],
+        specs=[{"label": "Hardware Math", "value": "CORDIC + FMAC co-processors", "cite": "ST RM0440"}],
+        common_mistakes=[{"title": "Unconfigured dead-time on 6PWM", "detail": "Use BDTR dead-time register >= 200 ns if driving discrete half-bridges."}],
+        faqs=[{"q": "Why STM32G431 over F103 for robotics?", "a": "170 MHz clock, 12-bit interleaved 4 MSPS ADCs, CORDIC sin/cos, and built-in CAN-FD."}],
+        related_slugs=["drv8316c-foc-driver", "as5048a-encoder", "tja1051t-can"],
+        keywords=["stm32g431", "foc", "can", "robot", "servo", "motor"],
+    ),
+    ComponentRecord(
+        slug="ap2112k-3v3-ldo",
+        part_number="AP2112K-3.3TRG1",
+        name="AP2112K-3.3 600 mA Low-Noise LDO",
+        manufacturer="Diodes Incorporated",
+        category="power",
+        accent="sky",
+        short_summary="Ultra-low-dropout (250 mV @ 600 mA) 3.3V LDO regulator in SOT-23-5 with enable pin and short-circuit foldback.",
+        interface="Analog Power",
+        i2c_address=None,
+        voltage_range="2.5V – 6.0V Input -> 3.3V Output",
+        supply_v=5.0,
+        logic_v=3.3,
+        current_typ_ma=0.055,
+        current_peak_ma=600.0,
+        theta_ja_c_per_w=190.0,
+        max_junction_c=125.0,
+        package="SOT-23-5",
+        library_name="N/A (Hardware Power IC)",
+        library_include="// Hardware LDO: 5V -> 3.3V @ 600 mA max",
+        pinout=[
+            {"pin": "1 VIN", "function": "2.5V–6.0V Input", "type": "Power"},
+            {"pin": "2 GND", "function": "Ground", "type": "Ground"},
+            {"pin": "3 EN", "function": "Active High Enable (pull to VIN via 10k)", "type": "Control"},
+            {"pin": "5 VOUT", "function": "3.3V ±1.5% Regulated Output", "type": "Power"},
+        ],
+        wiring={
+            "Arduino Uno": [{"signal": "VOUT", "target": "1 uF X7R input & output MLCC caps"}],
+            "ESP32 DevKit V1": [{"signal": "VOUT", "target": "3.3V rail with 10 uF bulk + 100 nF per IC"}],
+            "Raspberry Pi Pico": [{"signal": "VOUT", "target": "Standalone 3.3V supply"}],
+        },
+        code_snippets={"ESP32 DevKit V1": """// Hardware regulator — control EN pin with GPIO if gating sensors in deep sleep.""", "Arduino Uno": """// Hardware LDO""", "Raspberry Pi Pico": """// Hardware LDO"""},
+        rules_do=[
+            "Check junction temp: Tj = Tamb + (Vin - 3.3V) * I_load * 190°C/W. Keep dissipation < 0.45W in SOT-23-5.",
+            "Place 1 uF MLCC close to VIN and VOUT pins.",
+        ],
+        rules_dont=["Never regulate >6V down to 3.3V directly with AP2112K (absolute max Vin is 6.5V)."],
+        specs=[
+            {"label": "Max Output Current", "value": "600 mA continuous", "cite": "Diodes AP2112 Datasheet"},
+            {"label": "Junction-to-Ambient RθJA", "value": "190 °C/W (SOT-23-5, standard FR4)", "cite": "Thermal Information"},
+        ],
+        common_mistakes=[{"title": "Thermal throttling on high VIN", "detail": "Dropping 5V to 3.3V at 400 mA dissipates 0.68W (~154°C junction!), triggering thermal shutdown. Add copper pour or use buck."}],
+        faqs=[{"q": "Can AP2112K-3.3 handle ESP32-C3 Wi-Fi bursts?", "a": "Yes (600 mA rating exceeds 335 mA TX peak), provided 10 uF+ output capacitance prevents droop."}],
+        related_slugs=["esp32-c3-supermini", "scd41-co2-sensor", "bq25895-charger"],
+        keywords=["ldo", "3.3v", "ap2112k", "regulator", "power"],
+    ),
+    ComponentRecord(
+        slug="bq25895-charger",
+        part_number="BQ25895RTWR",
+        name="TI BQ25895 5A USB-C Li-Ion Charger",
+        manufacturer="Texas Instruments",
+        category="power",
+        accent="mint",
+        short_summary="Switch-mode single-cell 1S Li-Ion/LiPo battery charger with I2C telemetry (0x6A), dynamic NVDC power-path, and USB OTG boost.",
+        interface="I2C (0x6A)",
+        i2c_address="0x6A",
+        voltage_range="3.9V – 14V VBUS",
+        supply_v=5.0,
+        logic_v=3.3,
+        current_typ_ma=1.8,
+        current_peak_ma=5000.0,
+        theta_ja_c_per_w=38.0,
+        max_junction_c=150.0,
+        package="WQFN-24 (4 x 4 mm)",
+        library_name="Wire.h (BQ2589x I2C Driver)",
+        library_include="#include <Wire.h>",
+        pinout=[
+            {"pin": "VBUS", "function": "USB-C Input (add 5.1k CC1/CC2 pull-downs)", "type": "Power"},
+            {"pin": "VSYS", "function": "System Load Output (3.5V–4.35V)", "type": "Power"},
+            {"pin": "BAT", "function": "1S Li-Ion Cell Connection", "type": "Battery"},
+            {"pin": "SDA / SCL", "function": "I2C Telemetry (0x6A)", "type": "I2C"},
+        ],
+        wiring={
+            "ESP32 DevKit V1": [{"signal": "SDA / SCL", "target": "GPIO6 / GPIO7 (3.3V pull-up)"}],
+            "Raspberry Pi Pico": [{"signal": "SDA / SCL", "target": "GP4 / GP5"}],
+            "Arduino Uno": [{"signal": "SDA / SCL", "target": "A4 / A5 via level shifter"}],
+        },
+        code_snippets={"ESP32 DevKit V1": """// Poll REG0E VBAT & REG11 VBUS via I2C address 0x6A""", "Raspberry Pi Pico": """// Poll 0x6A""", "Arduino Uno": """// Poll 0x6A"""},
+        rules_do=[
+            "Always put two separate 5.1 kOhm resistors from USB-C CC1 and CC2 pins to GND so USB-C PD chargers supply 5V VBUS.",
+            "Reset or disable the 40-second I2C watchdog timer if charging unattended without periodic host writes.",
+        ],
+        rules_dont=["Never omit the 5.1 kOhm CC pull-downs on a USB-C sink connector; C-to-C cables will output 0V!"],
+        specs=[
+            {"label": "Max Charge Current", "value": "5.0 A synchronous switch-mode", "cite": "TI BQ25895 Datasheet"},
+            {"label": "I2C Address", "value": "0x6A", "cite": "Sec. 8.5"},
+        ],
+        common_mistakes=[{"title": "Missing 5.1k CC1/CC2 resistors", "detail": "USB-C works with A-to-C cables only, while real USB-C-to-C power supplies stay dead at 0V."}],
+        faqs=[{"q": "Does BQ25895 isolate the battery while powering the system?", "a": "Yes, NVDC power-path passes VSYS directly from VBUS while independently charging BAT."}],
+        related_slugs=["esp32-c3-supermini", "ap2112k-3v3-ldo", "si2301cds-pfet"],
+        keywords=["bq25895", "charger", "li-ion", "lipo", "battery", "usb-c"],
+    ),
+    ComponentRecord(
+        slug="ili9341-tft-spi",
+        part_number="ILI9341-2.4-SPI",
+        name="2.4\" ILI9341 SPI IPS/TFT Display",
+        manufacturer="Ilitek / BuyDisplay",
+        category="displays",
+        accent="coral",
+        short_summary="Full-color 320×240 RGB565 SPI TFT display supporting DMA transfers up to 40 MHz for retro handhelds and telemetry UIs.",
+        interface="SPI (up to 40 MHz)",
+        i2c_address=None,
+        voltage_range="3.3V Logic (VCC 3.3V or 5V on board)",
+        supply_v=3.3,
+        logic_v=3.3,
+        current_typ_ma=55.0,
+        current_peak_ma=85.0,
+        theta_ja_c_per_w=60.0,
+        max_junction_c=85.0,
+        package="2.4\" TFT Module (9-pin SPI header)",
+        library_name="bodmer/TFT_eSPI@^2.5.43",
+        library_include="#include <TFT_eSPI.h>",
+        pinout=[
+            {"pin": "SCK / MOSI / CS", "function": "High-Speed SPI Display Bus", "type": "SPI"},
+            {"pin": "DC / RST / BL", "function": "Data/Cmd Select, Reset, Backlight PWM", "type": "Control"},
+        ],
+        wiring={
+            "ESP32 DevKit V1": [{"signal": "SPI", "target": "MOSI=GPIO11, SCLK=GPIO12, CS=GPIO10, DC=GPIO9, RST=GPIO8"}],
+            "Raspberry Pi Pico": [{"signal": "SPI0", "target": "MOSI=GP19, SCLK=GP18, CS=GP17, DC=GP20, RST=GP21"}],
+            "Arduino Uno": [{"signal": "Level shift", "target": "Use 5V->3.3V resistor dividers or 74HC4050"}],
+        },
+        code_snippets={"ESP32 DevKit V1": """#include <TFT_eSPI.h>
+TFT_eSPI tft;
+void setup() { tft.init(); tft.setRotation(1); tft.fillScreen(TFT_BLACK); }
+void loop() {}""", "Raspberry Pi Pico": """#include <TFT_eSPI.h>""", "Arduino Uno": """#include <Adafruit_ILI9341.h>"""},
+        rules_do=["Control backlight LED via an N-MOSFET + 10–22 Ohm series resistor using PWM instead of sourcing >40 mA from a GPIO."],
+        rules_dont=["Never connect backlight directly to a 3.3V MCU pin; it draws 40–65 mA."],
+        specs=[{"label": "Resolution", "value": "320 × 240 RGB565", "cite": "ILI9341 Spec"}],
+        common_mistakes=[{"title": "Unconfigured User_Setup.h in TFT_eSPI", "detail": "In PlatformIO, pass -DUSER_SETUP_LOADED=1 and pin flags in build_flags instead of editing library files."}],
+        faqs=[{"q": "Which MCU pairs best with ILI9341 for gaming?", "a": "ESP32-S3 with octal PSRAM and DMA SPI hits 60 FPS easily."}],
+        related_slugs=["esp32-c3-supermini", "ws2812b-neopixel"],
+        keywords=["ili9341", "tft", "display", "console", "game", "esp32-s3", "spi"],
+    ),
+    ComponentRecord(
+        slug="w5500-ethernet",
+        part_number="W5500",
+        name="WIZnet W5500 Hardware TCP/IP Ethernet",
+        manufacturer="WIZnet",
+        category="communication",
+        accent="sky",
+        short_summary="Hardwired TCP/IP, UDP, ICMP, IPv4 MAC+PHY IC with 8 independent sockets and 33.3 MHz SPI interface for deterministic DIN-rail industrial gateways.",
+        interface="SPI (33 MHz)",
+        i2c_address=None,
+        voltage_range="3.3V (5V tolerant I/O)",
+        supply_v=3.3,
+        logic_v=3.3,
+        current_typ_ma=132.0,
+        current_peak_ma=180.0,
+        theta_ja_c_per_w=46.0,
+        max_junction_c=85.0,
+        package="LQFP-48 (7 x 7 mm)",
+        library_name="arduino-libraries/Ethernet@^2.0.2",
+        library_include="#include <SPI.h>\n#include <Ethernet.h>",
+        pinout=[
+            {"pin": "SCLK / MOSI / MISO / SCSn", "function": "SPI Ethernet Control", "type": "SPI"},
+            {"pin": "TXP/N & RXP/N", "function": "10/100BASE-TX Differential MagJack", "type": "Ethernet MDI"},
+        ],
+        wiring={
+            "ESP32 DevKit V1": [{"signal": "SPI", "target": "CS=GPIO5, SCK=18, MOSI=23, MISO=19"}],
+            "Raspberry Pi Pico": [{"signal": "SPI0", "target": "CS=GP17, SCK=GP18, MOSI=GP19, MISO=GP16"}],
+            "Arduino Uno": [{"signal": "SPI", "target": "D10-D13"}],
+        },
+        code_snippets={"ESP32 DevKit V1": """#include <SPI.h>\n#include <Ethernet.h>\nvoid setup() { Ethernet.init(5); }""", "Raspberry Pi Pico": """#include <Ethernet.h>""", "Arduino Uno": """#include <Ethernet.h>"""},
+        rules_do=["Route TX+/TX- and RX+/RX- as 100-Ohm differential pairs to integrated MagJack RJ45 with 49.9-Ohm termination."],
+        rules_dont=["Do not pour ground copper directly underneath RJ45 isolation transformer windings."],
+        specs=[{"label": "Supply Current", "value": "132 mA @ 100BASE-TX active", "cite": "WIZnet W5500 Datasheet"}],
+        common_mistakes=[{"title": "Missing 1.2V VBG/AVDD decoupling", "detail": "W5500 integrates an internal 1.2V LDO that requires clean 10 nF + 1 uF ceramic caps."}],
+        faqs=[{"q": "Why hardware W5500 over software lwIP?", "a": "Deterministic sub-millisecond socket handling with minimal MCU RAM overhead."}],
+        related_slugs=["tja1051t-can", "ap2112k-3v3-ldo"],
+        keywords=["w5500", "ethernet", "gateway", "din-rail", "industrial", "modbus", "tcp"],
+    ),
+    ComponentRecord(
+        slug="tja1051t-can",
+        part_number="TJA1051T/3",
+        name="NXP TJA1051T/3 High-Speed CAN FD",
+        manufacturer="NXP Semiconductors",
+        category="communication",
+        accent="mint",
+        short_summary="ISO 11898-2 high-speed CAN FD transceiver supporting up to 5 Mbps with split VIO (3.3V logic) and 5V bus drive.",
+        interface="CAN FD Differential Bus",
+        i2c_address=None,
+        voltage_range="VCC 4.5V–5.5V, VIO 2.8V–5.5V",
+        supply_v=5.0,
+        logic_v=3.3,
+        current_typ_ma=45.0,
+        current_peak_ma=70.0,
+        theta_ja_c_per_w=120.0,
+        max_junction_c=150.0,
+        package="SO-8",
+        library_name="ACAN_ESP32 / STM32 FDCAN",
+        library_include="#include <Arduino.h>",
+        pinout=[
+            {"pin": "TXD / RXD", "function": "3.3V MCU CAN Controller Pins", "type": "Digital"},
+            {"pin": "VIO", "function": "3.3V Logic Level Supply", "type": "Power"},
+            {"pin": "VCC", "function": "5.0V CAN Bus Transceiver Supply", "type": "Power"},
+            {"pin": "CANH / CANL", "function": "Differential CAN Bus (120R term)", "type": "CAN Bus"},
+        ],
+        wiring={
+            "ESP32 DevKit V1": [{"signal": "TWAI", "target": "TXD=GPIO4, RXD=GPIO5, VIO=3V3, VCC=5V"}],
+            "Raspberry Pi Pico": [{"signal": "PIO-CAN", "target": "VIO=3V3, VCC=5V"}],
+            "Arduino Uno": [{"signal": "External MCP2515", "target": "VIO=5V, VCC=5V"}],
+        },
+        code_snippets={"ESP32 DevKit V1": """// Configure CAN FD 500kbps/2Mbps with 120 Ohm termination jumper""", "Raspberry Pi Pico": """// CAN FD""", "Arduino Uno": """// CAN FD"""},
+        rules_do=["Always use TJA1051T/3 (with VIO pin) when interfacing to 3.3V STM32/ESP32 MCUs, and fit selectable 120-Ohm bus termination."],
+        rules_dont=["Never connect 5V-only TJA1050 RXD straight into 3.3V STM32 pins without a divider."],
+        specs=[{"label": "Max Data Rate", "value": "5 Mbps CAN FD", "cite": "NXP TJA1051 Datasheet"}],
+        common_mistakes=[{"title": "Missing common ground or 120R terminator", "detail": "Leaving bus unterminated reflects edges above 250 kbps."}],
+        faqs=[{"q": "Does TJA1051T/3 need both 5V and 3.3V?", "a": "Yes: 5V drives differential CANH/CANL levels while VIO=3.3V keeps RXD safe for 3.3V MCUs."}],
+        related_slugs=["stm32g431cb", "w5500-ethernet"],
+        keywords=["can", "can fd", "tja1051", "automotive", "fleet", "gateway", "robotics"],
+    ),
+    ComponentRecord(
+        slug="as5048a-encoder",
+        part_number="AS5048A-HTSP",
+        name="ams AS5048A 14-Bit Magnetic Encoder",
+        manufacturer="ams OSRAM",
+        category="sensors",
+        accent="butter",
+        short_summary="Contactless 14-bit (0.0219°/count) diametric magnet rotor angle sensor over 10 MHz SPI for closed-loop FOC robotics.",
+        interface="SPI (10 MHz) + PWM",
+        i2c_address=None,
+        voltage_range="3.0V – 3.6V or 5V",
+        supply_v=3.3,
+        logic_v=3.3,
+        current_typ_ma=15.0,
+        current_peak_ma=18.0,
+        theta_ja_c_per_w=85.0,
+        max_junction_c=150.0,
+        package="TSSOP-14",
+        library_name="askuric/Simple FOC@^2.3.4",
+        library_include="#include <SimpleFOC.h>",
+        pinout=[
+            {"pin": "CSn / CLK / MISO / MOSI", "function": "10 MHz SPI Mode 1 Angle Read", "type": "SPI"},
+            {"pin": "VDD3V", "function": "Internal LDO Output (add 10uF in 5V mode or tie to 3.3V)", "type": "Power"},
+        ],
+        wiring={
+            "ESP32 DevKit V1": [{"signal": "SPI", "target": "CS=GPIO5, SCK=18, MOSI=23, MISO=19"}],
+            "Raspberry Pi Pico": [{"signal": "SPI0", "target": "CS=GP17, SCK=GP18, MISO=GP16, MOSI=GP19"}],
+            "Arduino Uno": [{"signal": "SPI", "target": "D10-D13"}],
+        },
+        code_snippets={"ESP32 DevKit V1": """MagneticSensorSPI sensor = MagneticSensorSPI(AS5048_SPI, 5);""", "Raspberry Pi Pico": """MagneticSensorSPI sensor = MagneticSensorSPI(AS5048_SPI, 17);""", "Arduino Uno": """MagneticSensorSPI sensor = MagneticSensorSPI(AS5048_SPI, 10);"""},
+        rules_do=["Center a N35SH/N52 diametrically magnetized 6x2.5mm magnet 0.5–2.0 mm over the IC center."],
+        rules_dont=["Never use axially magnetized magnets; Hall array reads radial flux changes from diametric rotation."],
+        specs=[{"label": "Resolution", "value": "14-bit (16,384 CPR)", "cite": "ams AS5048A Datasheet"}],
+        common_mistakes=[{"title": "Axial magnet substituted", "detail": "Axial magnets read constant noise because the XY field doesn't rotate with shaft."}],
+        faqs=[{"q": "3.3V vs 5V wiring?", "a": "At 3.3V supply, tie both VDD5V and VDD3V together directly to 3.3V."}],
+        related_slugs=["drv8316c-foc-driver", "stm32g431cb"],
+        keywords=["as5048a", "encoder", "magnetic", "foc", "robotics", "servo"],
+    ),
+    ComponentRecord(
+        slug="ws2812b-neopixel",
+        part_number="WS2812B-V5",
+        name="WS2812B Addressable RGB LED",
+        manufacturer="Worldsemi",
+        category="leds-addressable",
+        accent="coral",
+        short_summary="Integrated 5050 RGB LED + constant-current driver controlled by a single 800 kHz NZR data wire.",
+        interface="Single-Wire 800 kHz",
+        i2c_address=None,
+        voltage_range="3.7V – 5.3V",
+        supply_v=5.0,
+        logic_v=5.0,
+        current_typ_ma=20.0,
+        current_peak_ma=60.0,
+        theta_ja_c_per_w=75.0,
+        max_junction_c=85.0,
+        package="SMD 5050",
+        library_name="fastled/FastLED@^3.7.0",
+        library_include="#include <FastLED.h>",
+        pinout=[
+            {"pin": "VDD / VSS", "function": "5V Power & Ground", "type": "Power"},
+            {"pin": "DIN / DOUT", "function": "Cascade Data In/Out (300–500R series)", "type": "Digital"},
+        ],
+        wiring={
+            "ESP32 DevKit V1": [{"signal": "DIN", "target": "74AHCT125 level shifter 3.3V -> 5V + 330R series"}],
+            "Raspberry Pi Pico": [{"signal": "DIN", "target": "74AHCT125 3.3V -> 5V"}],
+            "Arduino Uno": [{"signal": "DIN", "target": "Pin 6 via 330R + 1000uF bulk cap on 5V"}],
+        },
+        code_snippets={"ESP32 DevKit V1": """#include <FastLED.h>\nCRGB leds[16];\nvoid setup() { FastLED.addLeds<WS2812B, 4, GRB>(leds, 16); }""", "Raspberry Pi Pico": """#include <FastLED.h>""", "Arduino Uno": """#include <FastLED.h>"""},
+        rules_do=["Use a high-speed 74AHCT125/74HCT1G125 shifter (NOT slow I2C BSS138!) when driving 5V WS2812B from a 3.3V MCU."],
+        rules_dont=["Never power >6 LEDs at full white from an MCU USB trace or onboard 500 mA LDO."],
+        specs=[{"label": "Max Current per LED", "value": "60 mA (full white 255,255,255)", "cite": "Worldsemi WS2812B V5"}],
+        common_mistakes=[{"title": "Slow BSS138 FET shifter on 800 kHz data", "detail": "BSS138 rise times smear 800 kHz pulses causing random green/white flickering; use 74AHCT125."}],
+        faqs=[{"q": "Can ESP32 drive WS2812B without a shifter?", "a": "Marginally at short wire lengths if VDD <= 4.7V, but a 74AHCT1G125 buffer guarantees VIH > 0.7*VDD compliance."}],
+        related_slugs=["esp32-c3-supermini", "si2301cds-pfet"],
+        keywords=["ws2812b", "neopixel", "led", "rgb", "strip", "lighting"],
+    ),
+    ComponentRecord(
+        slug="si2301cds-pfet",
+        part_number="SI2301CDS-T1-GE3",
+        name="Vishay Si2301CDS P-Channel Load MOSFET",
+        manufacturer="Vishay Siliconix",
+        category="passives-discretes",
+        accent="sky",
+        short_summary="Low-gate-threshold (-0.45V to -1.0V) P-channel SOT-23 MOSFET for high-side load switching, battery ideal-diode muxing, and reverse polarity protection.",
+        interface="Analog Power Switch",
+        i2c_address=None,
+        voltage_range="-20V VDS max, -3.1A",
+        supply_v=5.0,
+        logic_v=3.3,
+        current_typ_ma=0.0,
+        current_peak_ma=3100.0,
+        theta_ja_c_per_w=166.0,
+        max_junction_c=150.0,
+        package="SOT-23-3",
+        library_name="N/A (Discrete Transistor)",
+        library_include="// Discrete P-Ch MOSFET Q-switch",
+        pinout=[
+            {"pin": "1 Gate", "function": "Gate Control (pull low to turn ON)", "type": "Control"},
+            {"pin": "2 Source", "function": "Higher Voltage Rail Input", "type": "Power"},
+            {"pin": "3 Drain", "function": "Switched Output Load", "type": "Power"},
+        ],
+        wiring={
+            "ESP32 DevKit V1": [{"signal": "Gate", "target": "Drive via 100R series + 10k pull-up to Source"}],
+            "Raspberry Pi Pico": [{"signal": "Gate", "target": "Drive via NPN/NMOS level switch if Source > 3.3V"}],
+            "Arduino Uno": [{"signal": "Gate", "target": "Low to enable high-side load"}],
+        },
+        code_snippets={"ESP32 DevKit V1": """// Active-low gate or active-high pre-driver transistor""", "Raspberry Pi Pico": """// High-side power switch""", "Arduino Uno": """// High-side switch"""},
+        rules_do=["Limit VGS within ±8V max; add 10k pull-up between Gate and Source for clean turn-off."],
+        rules_dont=["Never reverse Drain and Source unless specifically wired in back-to-back reverse-blocking topology."],
+        specs=[{"label": "RDS(on)", "value": "130 mOhm @ VGS=-4.5V", "cite": "Vishay Si2301CDS Datasheet"}],
+        common_mistakes=[{"title": "Body diode conducting when OFF", "detail": "In reverse polarity protection, Drain connects to input and Source faces load so body diode blocks reversed battery."}],
+        faqs=[{"q": "What does Q5 run at under 1.2A load?", "a": "P = 1.2^2 * 0.13 = 0.187W -> ΔT ≈ 31°C -> ~57°C junction at 25°C ambient (well below 150°C max!)."}],
+        related_slugs=["bq25895-charger", "ap2112k-3v3-ldo"],
+        keywords=["mosfet", "si2301", "pfet", "q5", "power switch", "reverse polarity"],
+    ),
+    ComponentRecord(
+        slug="ec11-rotary-encoder",
+        part_number="EC11E15244G1",
+        name="Alps EC11 Rotary Encoder + Push Switch",
+        manufacturer="Alps Alpine",
+        category="input",
+        accent="butter",
+        short_summary="Mechanical 30-detent 15-PPR quadrature rotary encoder with integrated momentary SPST push-button for menus, bench supplies, and macro pads.",
+        interface="Quadrature A/B + Active-Low Switch",
+        i2c_address=None,
+        voltage_range="3.3V – 5.0V",
+        supply_v=3.3,
+        logic_v=3.3,
+        current_typ_ma=0.1,
+        current_peak_ma=5.0,
+        theta_ja_c_per_w=150.0,
+        max_junction_c=85.0,
+        package="Through-Hole 5+2 Pin",
+        library_name="mathertel/RotaryEncoder@^1.5.3",
+        library_include="#include <RotaryEncoder.h>",
+        pinout=[
+            {"pin": "A / B / COM", "function": "Quadrature Phase Channels (10k pull-up + 10nF RC filter)", "type": "Input"},
+            {"pin": "SW1 / SW2", "function": "Momentary Center Push-Button", "type": "Input"},
+        ],
+        wiring={
+            "Raspberry Pi Pico": [{"signal": "A/B/SW", "target": "GP10 / GP11 / GP12 (INPUT_PULLUP)"}],
+            "ESP32 DevKit V1": [{"signal": "A/B/SW", "target": "GPIO4 / GPIO5 / GPIO10"}],
+            "Arduino Uno": [{"signal": "A/B/SW", "target": "D2 (INT0) / D3 (INT1) / D4"}],
+        },
+        code_snippets={"Raspberry Pi Pico": """#include <RotaryEncoder.h>\nRotaryEncoder encoder(10, 11, RotaryEncoder::LatchMode::FOUR3);""", "ESP32 DevKit V1": """#include <RotaryEncoder.h>""", "Arduino Uno": """#include <RotaryEncoder.h>"""},
+        rules_do=["Add 10 kOhm pull-ups and 10 nF filter capacitors on A/B pins to eliminate contact bounce."],
+        rules_dont=["Never block inside ISRs with Serial.print() during quadrature transitions."],
+        specs=[{"label": "Pulses / Detents", "value": "15 PPR / 30 detents", "cite": "Alps EC11 Series"}],
+        common_mistakes=[{"title": "Skipped detents without LatchMode", "detail": "Match LatchMode (FOUR3 vs TWO03) to your EC11 variant."}],
+        faqs=[{"q": "Hardware debounce or software?", "a": "10 kOhm + 10 nF RC (tau = 0.1 ms) + state-table decoder eliminates both false counts and CPU overhead."}],
+        related_slugs=["rp2040-pico", "ssd1306-oled-128x64"],
+        keywords=["ec11", "rotary encoder", "knob", "macro pad", "bench supply", "input"],
+    ),
+]
+
+
+COMPONENT_BY_SLUG: dict[str, ComponentRecord] = {c.slug: c for c in COMPONENTS}
+
+
+def list_components(category: str | None = None, query: str | None = None) -> list[dict[str, Any]]:
+    items = COMPONENTS
+    if category:
+        items = [c for c in items if c.category == category]
+    if query:
+        q = query.lower().strip()
+        items = [
+            c for c in items
+            if q in c.slug.lower()
+            or q in c.part_number.lower()
+            or q in c.name.lower()
+            or q in c.short_summary.lower()
+            or any(q in kw for kw in c.keywords)
+        ]
+    return [c.to_dict() for c in items]
+
+
+def get_component(slug: str) -> dict[str, Any] | None:
+    rec = COMPONENT_BY_SLUG.get(slug)
+    return rec.to_dict() if rec else None
+
+
+def retrieve_relevant_components(prompt: str, top_k: int = 5) -> list[ComponentRecord]:
+    """BM25-inspired keyword + electronics entity retriever over curated datasheets."""
+    tokens = set(re.findall(r"[a-z0-9]+", prompt.lower()))
+    if not tokens:
+        return COMPONENTS[:top_k]
+
+    scored: list[tuple[float, ComponentRecord]] = []
+    for comp in COMPONENTS:
+        score = 0.0
+        lower_slug = comp.slug.lower()
+        lower_pn = comp.part_number.lower()
+        lower_name = comp.name.lower()
+        lower_sum = comp.short_summary.lower()
+
+        if comp.part_number.lower() in prompt.lower() or comp.slug.lower().replace("-", " ") in prompt.lower():
+            score += 12.0
+        for kw in comp.keywords:
+            if kw in prompt.lower():
+                score += 4.5
+        for tok in tokens:
+            if len(tok) < 2:
+                continue
+            if tok in lower_pn:
+                score += 4.0
+            if tok in lower_slug or tok in lower_name:
+                score += 2.5
+            if tok in lower_sum:
+                score += 1.0
+        # Slight tie-break boost for common building blocks when CO2/ESP/power/motor appear
+        if score > 0:
+            scored.append((score, comp))
+
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    selected = [c for _, c in scored[:top_k]]
+    if not selected:
+        return COMPONENTS[:top_k]
+    return selected

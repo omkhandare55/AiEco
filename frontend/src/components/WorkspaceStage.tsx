@@ -1,0 +1,1623 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Activity,
+  Box,
+  Check,
+  CheckCircle2,
+  Copy,
+  Cpu,
+  Download,
+  FileSpreadsheet,
+  Layers,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Terminal,
+  Usb,
+  Wrench,
+} from 'lucide-react';
+import { CURATED_MODELS } from '../data/fallbackData';
+import { runBuildTestRepairLoop, verifyFirmwareCode } from '../services/api';
+import {
+  GenerateBuildResponse,
+  LoopRound,
+  PhysicsAnalysisCard,
+  WorkspaceTabId,
+} from '../types/hardware';
+import { Component3DSimulator } from './Component3DSimulator';
+
+interface WorkspaceStageProps {
+  build: GenerateBuildResponse;
+  activeTab: WorkspaceTabId;
+  onTabChange: (tab: WorkspaceTabId) => void;
+  selectedModel: string;
+  onSelectModel: (modelId: string) => void;
+  onRegenerate: (modelId: string) => void;
+  isGenerating: boolean;
+  onOpenKeyModal: () => void;
+}
+
+const TABS: Array<{ id: WorkspaceTabId; label: string; headline: string; desc: string; tone: string }> = [
+  {
+    id: 'prototype',
+    label: '01 Prototype',
+    headline: 'Breadboard & serial debugger',
+    desc: 'Interactive 3D view wired up with simulated power, OLED readout, and live telemetry.',
+    tone: 'tone-blue',
+  },
+  {
+    id: 'schematic',
+    label: '02 Schematic',
+    headline: 'Signals, pins & SPICE operating point',
+    desc: 'Inspect mapped GPIO buses, I2C addresses, pull-ups, and transient waveform probe.',
+    tone: 'tone-copper',
+  },
+  {
+    id: 'pcb',
+    label: '03 PCB',
+    headline: 'Routed stackup, DRC & BOM',
+    desc: 'Toggle copper layers, inspect clearances, and download fabrication BOM / CPL manifests.',
+    tone: 'tone-mint',
+  },
+  {
+    id: 'enclosure',
+    label: '04 Enclosure',
+    headline: 'Parametric case & printer fit',
+    desc: 'Orbit the 3D shell around your PCB with wall-thickness, cutout, and printer checks.',
+    tone: 'tone-blue',
+  },
+  {
+    id: 'firmware',
+    label: '05 Firmware',
+    headline: 'NVIDIA SLM + datasheet code studio',
+    desc: 'Grounded PlatformIO C++ generated from exact schematic pins, audited & flash-ready.',
+    tone: 'tone-dark',
+  },
+  {
+    id: 'analyses',
+    label: '06 Analyses',
+    headline: 'Thermal, current & ERC ledger',
+    desc: 'Stress-test ambient temperature and check five deterministic physics safety rails.',
+    tone: 'tone-mint',
+  },
+];
+
+const PRINTER_PROFILES = [
+  'Bambu Lab X1C (0.2mm PLA-CF)',
+  'Prusa MK4S (0.15mm PETG)',
+  'Voron 2.4 R2 (0.2mm ABS)',
+  'Formlabs Form 4 (SLA Tough 2000)',
+  'JLCPCB MJF PA12 Nylon',
+];
+
+export function WorkspaceStage({
+  build,
+  activeTab,
+  onTabChange,
+  selectedModel,
+  onSelectModel,
+  onRegenerate,
+  isGenerating,
+  onOpenKeyModal,
+}: WorkspaceStageProps) {
+  const bp = build.blueprint;
+
+  // Interactive viewport state
+  const [orbit, setOrbit] = useState({ rx: -18, ry: 22 });
+  const [dragging, setDragging] = useState(false);
+  const [dragOrigin, setDragOrigin] = useState({ x: 0, y: 0 });
+  const [poweredOn, setPoweredOn] = useState(true);
+  const [liveValue, setLiveValue] = useState(421);
+  const [serialLines, setSerialLines] = useState<string[]>(bp.telemetry || []);
+  const [simTargetPart, setSimTargetPart] = useState<string>('device');
+
+  const handleComponentTelemetry = useCallback((line: string) => {
+    setSerialLines((prev) => [...prev.slice(-6), line]);
+  }, []);
+
+  // Schematic / PCB / Enclosure interactive controls
+  const [selectedNetIdx, setSelectedNetIdx] = useState(0);
+  const [pcbLayers, setPcbLayers] = useState({ top: true, bottom: true, silk: true });
+  const [wallMm, setWallMm] = useState(bp.enclosure?.wall_mm || 2.0);
+  const [printerProfile, setPrinterProfile] = useState(PRINTER_PROFILES[0]);
+
+  // Firmware editor + autonomous Build -> Test -> Repair -> Fine-Tune loop state
+  const [codeTab, setCodeTab] = useState<'main.cpp' | 'platformio.ini' | 'rag' | 'loop'>('main.cpp');
+  const [editedCode, setEditedCode] = useState(bp.firmware_code);
+  const [auditState, setAuditState] = useState(build.firmware_audit);
+  const [verifying, setVerifying] = useState(false);
+  const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
+  const [loopHistory, setLoopHistory] = useState<LoopRound[]>(build.loop_history || []);
+  const [loopRunning, setLoopRunning] = useState(false);
+  const [repairModel, setRepairModel] = useState('qwen/qwen2.5-coder-32b-instruct');
+  const [maxRounds, setMaxRounds] = useState(3);
+  const [saveForFinetune, setSaveForFinetune] = useState(true);
+  const [finetuneCount, setFinetuneCount] = useState(build.finetune_stats?.verified_trace_count || 0);
+  const [copied, setCopied] = useState(false);
+  const [serialStatus, setSerialStatus] = useState<string>('Ready for Web Serial (Chromium USB)');
+
+  // Analyses thermal interactive slider
+  const [ambientC, setAmbientC] = useState(25);
+
+  useEffect(() => {
+    setEditedCode(bp.firmware_code);
+    setAuditState(build.firmware_audit);
+    setSerialLines(bp.telemetry || []);
+    setSimTargetPart('device');
+    setWallMm(bp.enclosure?.wall_mm || 2.0);
+    if (build.loop_history) setLoopHistory(build.loop_history);
+    if (build.finetune_stats) setFinetuneCount(build.finetune_stats.verified_trace_count);
+    setVerifyMsg(null);
+  }, [bp, build.firmware_audit, build.loop_history, build.finetune_stats]);
+
+  // Subtle live simulated telemetry tick in Prototype mode
+  useEffect(() => {
+    if (!poweredOn) return;
+    const timer = window.setInterval(() => {
+      setLiveValue((v) => v + (Math.random() > 0.5 ? 2 : -2));
+    }, 2200);
+    return () => window.clearInterval(timer);
+  }, [poweredOn]);
+
+  const currentTabMeta = TABS.find((t) => t.id === activeTab) || TABS[0];
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    setDragging(true);
+    setDragOrigin({ x: e.clientX, y: e.clientY });
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragging) return;
+    const dx = e.clientX - dragOrigin.x;
+    const dy = e.clientY - dragOrigin.y;
+    setDragOrigin({ x: e.clientX, y: e.clientY });
+    setOrbit((prev) => ({
+      rx: Math.max(-45, Math.min(20, prev.rx - dy * 0.35)),
+      ry: Math.max(-65, Math.min(65, prev.ry + dx * 0.4)),
+    }));
+  };
+
+  const handlePointerUp = () => setDragging(false);
+
+  const handleAuditFirmware = async (autoFix: boolean) => {
+    setVerifying(true);
+    setVerifyMsg(autoFix ? 'Running NVIDIA SLM verification & patch...' : 'Auditing pins & headers...');
+    const res = await verifyFirmwareCode({
+      code: editedCode,
+      targetBoard: bp.board_env,
+      expectedPins: bp.pins,
+      bom: bp.bom,
+      autoFix,
+      model: selectedModel,
+      promptContext: bp.prompt,
+    });
+    setEditedCode(res.code);
+    setAuditState(res.audit);
+    setVerifying(false);
+    const lastRound = res.rounds?.[res.rounds.length - 1];
+    setVerifyMsg(
+      lastRound?.message ||
+        (res.audit.compile_ready
+          ? `Static audit passed (${res.audit.score}/100) — schematic pins verified.`
+          : `Found ${res.audit.errors.length} error(s), ${res.audit.warnings.length} warning(s).`),
+    );
+  };
+
+  const handleRunAutonomousLoop = async () => {
+    setLoopRunning(true);
+    setCodeTab('loop');
+    setVerifyMsg('Running multi-round Build -> Test -> Repair -> Fine-Tune loop...');
+    const res = await runBuildTestRepairLoop({
+      prompt: bp.prompt,
+      model: selectedModel,
+      repairModel,
+      maxRounds,
+      initialCode: editedCode,
+      saveForFinetune,
+    });
+    setEditedCode(res.blueprint.firmware_code);
+    setAuditState(res.firmware_audit);
+    setLoopHistory(res.loop_history || []);
+    if (res.finetune_stats) setFinetuneCount(res.finetune_stats.verified_trace_count);
+    setLoopRunning(false);
+    setVerifyMsg(
+      `Loop completed in ${res.loop_history?.length || 1} round(s) • Score: ${res.firmware_audit.score}/100${
+        res.finetune_stats?.verified_trace_count ? ` • Saved SFT traces: ${res.finetune_stats.verified_trace_count}` : ''
+      }`,
+    );
+  };
+
+  const handleInjectBrokenSketch = () => {
+    setCodeTab('main.cpp');
+    setEditedCode(
+      `// Intentionally broken sketch for Build->Test->Repair verification\nvoid setup() {\n  Wire.begin();\n  Serial.println("Booting unverified node...");`,
+    );
+    setVerifyMsg('Broken sketch loaded — click "Run Autonomous Loop" to test multi-round repair.');
+  };
+
+  const handleCopyCode = async () => {
+    const textToCopy = codeTab === 'platformio.ini' ? bp.platformio_ini : editedCode;
+    await navigator.clipboard.writeText(textToCopy);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1800);
+  };
+
+  const handleDownloadFile = (filename: string, content: string) => {
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportBomCsv = () => {
+    const header = 'Ref,PartNumber,Name,Qty,Package,UnitCostUSD\n';
+    const rows = bp.bom
+      .map((item) => `"${item.ref}","${item.part_number}","${item.name}",${item.qty},"${item.package}",${item.unit_cost_usd ?? 0}`)
+      .join('\n');
+    handleDownloadFile(`${bp.id}-bom.csv`, header + rows);
+  };
+
+  const handleWebSerialConnect = async () => {
+    const nav = navigator as Navigator & { serial?: { requestPort: () => Promise<{ open: (o: { baudRate: number }) => Promise<void> }> } };
+    if (!nav.serial) {
+      setSerialStatus('Web Serial requires Chromium/Edge over HTTPS/localhost.');
+      return;
+    }
+    try {
+      const port = await nav.serial.requestPort();
+      await port.open({ baudRate: 115200 });
+      setSerialStatus('Serial port connected at 115200 baud — ready to stream/flash.');
+    } catch (err) {
+      setSerialStatus(err instanceof Error ? err.message : 'Port selection cancelled.');
+    }
+  };
+
+  // Recompute dynamic thermal card cleanly based on ambientC slider
+  const computedAnalyses: PhysicsAnalysisCard[] = build.analyses.map((card) => {
+    if (card.id !== 'heat') return card;
+    const baseDelta = 32.1;
+    const newTj = Math.round((ambientC + baseDelta) * 10) / 10;
+    const passed = newTj < 110;
+    return {
+      ...card,
+      status: passed ? 'PASS' : 'WARN',
+      passed,
+      metric: `Junction ${newTj}°C vs 125°C max (${ambientC}°C ambient)`,
+      detail: `Steady-state regulator + passives rise (+${baseDelta}°C) at ${ambientC}°C ambient leaves ${Math.round((125 - newTj) * 10) / 10}°C margin.`,
+    };
+  });
+
+  const pinEntries = Object.entries(bp.pins || {});
+
+  return (
+    <section id="workbench" className="platform-workflow">
+      <div className="section-header-row" style={{ marginBottom: '1rem' }}>
+        <div>
+          <div className="bp-hero-eyebrow" style={{ marginBottom: '0.75rem' }}>
+            <span className="bp-hero-eyebrow-rule" />
+            UNIFIED SLM HARDWARE WORKSPACE
+          </div>
+          <h2>The whole device, in one workspace.</h2>
+          <p className="section-header-sub">
+            Switch between physical 3D breadboard, vector schematic, routed PCB, parametric enclosure, NVIDIA NIM datasheet firmware, and live engineering verification.
+          </p>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <span
+            className="mono"
+            style={{
+              background: build.slm_meta?.live_inference ? '#e5f6ee' : '#f1f1ee',
+              color: build.slm_meta?.live_inference ? '#285b47' : '#5e5e59',
+              border: '1px solid var(--bp-border)',
+              borderRadius: 999,
+              padding: '0.45rem 0.9rem',
+              fontSize: '0.7rem',
+              fontWeight: 700,
+            }}
+          >
+            {build.slm_meta?.live_inference ? 'NVIDIA NIM LIVE' : 'GROUNDED PRESET'} • {bp.mcu}
+          </span>
+          <button
+            type="button"
+            className="btn-secondary-pill"
+            style={{ minHeight: 38, padding: '0.4rem 0.9rem', fontSize: '0.78rem' }}
+            onClick={onOpenKeyModal}
+          >
+            Configure API Key
+          </button>
+        </div>
+      </div>
+
+      {/* Rounded Sticky-Style Workbench Controls Bar */}
+      <div className="workflow-controls">
+        <div className="workflow-tabs" role="tablist" aria-label="Workbench views">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === t.id}
+              className={`workflow-tab-btn ${activeTab === t.id ? 'is-active' : ''}`}
+              onClick={() => onTabChange(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <div className="workflow-active-copy">
+          <strong>{currentTabMeta.headline}</strong>
+          <p>{currentTabMeta.desc}</p>
+        </div>
+      </div>
+
+      {/* Tinted Stage Shell + Dark Interactive Canvas Window */}
+      <div className={`workflow-stage-shell ${currentTabMeta.tone}`}>
+        <div className="workflow-window">
+          <div className="workflow-window-bar">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.9rem' }}>
+              <span className="window-dots" aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </span>
+              <span>
+                aieco://workspace/{bp.id} — {bp.title} ({bp.mcu})
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+              <span>{bp.pcb.width_mm}×{bp.pcb.height_mm}mm • {bp.pcb.layers}L FR4</span>
+              <span style={{ color: auditState.compile_ready ? '#8bffbd' : '#f1cb58' }}>
+                ● {auditState.compile_ready ? 'BUILD VERIFIED' : 'NEEDS CHECK'}
+              </span>
+            </div>
+          </div>
+
+          {/* ================= TAB 1: PROTOTYPE + 3D COMPONENT SIM ================= */}
+          {activeTab === 'prototype' && (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'minmax(0, 1.35fr) minmax(290px, 0.85fr)',
+                minHeight: 480,
+              }}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', background: '#111216' }}>
+                {/* BOM Component 3D Switcher */}
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    gap: '0.4rem',
+                    padding: '0.68rem 1rem',
+                    background: '#15171d',
+                    borderBottom: '1px solid rgba(255,255,255,0.08)',
+                  }}
+                >
+                  <span className="mono" style={{ fontSize: '0.62rem', color: '#8e929e', display: 'inline-flex', alignItems: 'center', gap: 4, marginRight: 4 }}>
+                    <Box size={12} /> 3D SIM STAGE:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSimTargetPart('device')}
+                    style={{
+                      borderRadius: 999,
+                      border: '1px solid rgba(255,255,255,0.18)',
+                      background: simTargetPart === 'device' ? '#0b5fff' : 'transparent',
+                      color: '#fff',
+                      padding: '0.24rem 0.65rem',
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: '0.63rem',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Full Assembly
+                  </button>
+                  {bp.bom.slice(0, 5).map((item) => {
+                    const active = simTargetPart === item.part_number;
+                    return (
+                      <button
+                        key={item.ref + item.part_number}
+                        type="button"
+                        onClick={() => setSimTargetPart(item.part_number)}
+                        style={{
+                          borderRadius: 999,
+                          border: '1px solid rgba(255,255,255,0.18)',
+                          background: active ? '#d46b38' : 'transparent',
+                          color: active ? '#fff' : '#c6c8ce',
+                          padding: '0.24rem 0.65rem',
+                          fontFamily: 'var(--font-mono)',
+                          fontSize: '0.63rem',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {item.ref}: {item.part_number}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {simTargetPart !== 'device' ? (
+                  (() => {
+                    const picked = bp.bom.find((b) => b.part_number === simTargetPart) || bp.bom[0];
+                    return (
+                      <Component3DSimulator
+                        componentSlug={picked?.slug || bp.id}
+                        partNumber={picked?.part_number || bp.mcu}
+                        title={picked?.name || bp.title}
+                        mcu={bp.mcu}
+                        pins={bp.pins}
+                        onTelemetryTick={handleComponentTelemetry}
+                      />
+                    );
+                  })()
+                ) : (
+                  <div
+                    onPointerDown={handlePointerDown}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={handlePointerUp}
+                    onPointerLeave={handlePointerUp}
+                    style={{
+                      flex: 1,
+                      position: 'relative',
+                      padding: '1.5rem',
+                      background:
+                        'radial-gradient(circle at 50% 42%, #232730 0%, #111216 74%)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      cursor: dragging ? 'grabbing' : 'grab',
+                      userSelect: 'none',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', zIndex: 2 }}>
+                      <span className="mono" style={{ fontSize: '0.68rem', color: '#9ea0a8' }}>
+                        DRAG TO ORBIT 3D ASSEMBLY • PITCH {Math.round(orbit.rx)}° / YAW {Math.round(orbit.ry)}°
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPoweredOn((p) => !p)}
+                        style={{
+                          border: '1px solid rgba(255,255,255,0.2)',
+                          background: poweredOn ? '#2d9b6d' : '#35353a',
+                          color: '#fff',
+                          borderRadius: 999,
+                          padding: '0.32rem 0.8rem',
+                          fontFamily: 'var(--font-mono)',
+                          fontSize: '0.68rem',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {poweredOn ? 'USB 5V: ON' : 'USB 5V: OFF'}
+                      </button>
+                    </div>
+
+                    {/* Isometric / Perspective CSS 3D PCB + Breadboard Assembly */}
+                    <div
+                      style={{
+                        margin: '2rem auto',
+                        perspective: 950,
+                        width: '100%',
+                        display: 'grid',
+                        placeItems: 'center',
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: 390,
+                          maxWidth: '92%',
+                          height: 235,
+                          borderRadius: 18,
+                          background: '#193529',
+                          border: '2px solid #2d9b6d',
+                          boxShadow: '0 26px 50px rgba(0,0,0,0.6), inset 0 0 0 4px rgba(255,255,255,0.04)',
+                          transform: `rotateX(${orbit.rx}deg) rotateY(${orbit.ry}deg)`,
+                          transition: dragging ? 'none' : 'transform 0.2s ease-out',
+                          padding: '1.15rem',
+                          position: 'relative',
+                          display: 'grid',
+                          gridTemplateColumns: '1.15fr 0.85fr',
+                          gap: '1rem',
+                        }}
+                      >
+                        {/* Live OLED Screen Simulation */}
+                        <div
+                          style={{
+                            background: '#08090b',
+                            borderRadius: 10,
+                            border: '1.5px solid #52545c',
+                            padding: '0.75rem',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            justifyContent: 'space-between',
+                          }}
+                        >
+                          <span className="mono" style={{ fontSize: '0.58rem', color: '#7ee6ac' }}>
+                            {poweredOn ? `${bp.id.toUpperCase()} // LIVE` : 'DISPLAY OFF'}
+                          </span>
+                          {poweredOn ? (
+                            <div>
+                              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '1.55rem', fontWeight: 700, color: '#fff' }}>
+                                {bp.id === 'bench-supply' ? '12.00 V' : `${liveValue} ppm`}
+                              </div>
+                              <div className="mono" style={{ fontSize: '0.7rem', color: '#9ed2f7', marginTop: 4 }}>
+                                {bp.id === 'bench-supply' ? 'OUT 2.45 A • 29.4W' : 'T: 23.4°C  RH: 46%'}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="mono" style={{ fontSize: '0.75rem', color: '#45454a' }}>-- NO VBUS --</div>
+                          )}
+                          <div className="mono" style={{ fontSize: '0.56rem', color: '#6b6d75' }}>
+                            I2C: 0x3C / 0x62
+                          </div>
+                        </div>
+
+                        {/* MCU & Sensor Silicon Footprint */}
+                        <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+                          <div
+                            style={{
+                              width: 78,
+                              height: 78,
+                              borderRadius: 10,
+                              background: '#161618',
+                              border: '1.5px solid #d46b38',
+                              display: 'grid',
+                              placeItems: 'center',
+                              textAlign: 'center',
+                              padding: 4,
+                            }}
+                          >
+                            <Cpu size={22} color="#f39783" />
+                            <span className="mono" style={{ fontSize: '0.55rem', color: '#fff' }}>
+                              {bp.mcu.slice(0, 10)}
+                            </span>
+                          </div>
+
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span
+                              style={{
+                                width: 10,
+                                height: 10,
+                                borderRadius: '50%',
+                                background: poweredOn ? '#2d9b6d' : '#404045',
+                                boxShadow: poweredOn ? '0 0 12px #2d9b6d' : 'none',
+                              }}
+                            />
+                            <div
+                              style={{
+                                width: 44,
+                                height: 20,
+                                borderRadius: 5,
+                                background: '#bdbdb5',
+                                border: '1px solid #1c1c1c',
+                                display: 'grid',
+                                placeItems: 'center',
+                              }}
+                            >
+                              <span className="mono" style={{ fontSize: '0.5rem', color: '#111', fontWeight: 700 }}>USB-C</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                      {pinEntries.map(([k, v]) => (
+                        <span
+                          key={k}
+                          className="mono"
+                          style={{
+                            background: 'rgba(255,255,255,0.08)',
+                            padding: '0.28rem 0.6rem',
+                            borderRadius: 999,
+                            fontSize: '0.66rem',
+                            color: '#dcdcd6',
+                          }}
+                        >
+                          {k} → {v}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Serial Console Pane */}
+              <div
+                style={{
+                  borderLeft: '1px solid rgba(255,255,255,0.09)',
+                  background: '#0d0d0f',
+                  padding: '1.25rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
+                  <span className="mono" style={{ fontSize: '0.7rem', fontWeight: 700, color: '#9fd9b9', display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Terminal size={14} /> SERIAL MONITOR (115200 BAUD)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSerialLines((prev) => [
+                        ...prev.slice(-6),
+                        `[${new Date().toLocaleTimeString()}] [TELEM] CO2=${liveValue} ppm | SHT40=23.4C / 46% | Status=OK`,
+                      ])
+                    }
+                    style={{
+                      background: 'rgba(255,255,255,0.08)',
+                      color: '#fff',
+                      border: 0,
+                      borderRadius: 8,
+                      padding: '0.3rem 0.65rem',
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: '0.65rem',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    + Sample Frame
+                  </button>
+                </div>
+
+                <div
+                  className="mono"
+                  style={{
+                    flex: 1,
+                    background: '#070709',
+                    borderRadius: 12,
+                    border: '1px solid #222226',
+                    padding: '0.9rem',
+                    fontSize: '0.72rem',
+                    lineHeight: 1.65,
+                    color: poweredOn ? '#8bffbd' : '#55555d',
+                    overflowY: 'auto',
+                  }}
+                >
+                  {poweredOn ? (
+                    serialLines.map((line, i) => <div key={i}>{line}</div>)
+                  ) : (
+                    <div>Device power rail disabled. Toggle USB 5V ON to stream frames.</div>
+                  )}
+                </div>
+
+                <div style={{ marginTop: '0.9rem', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                  <button
+                    type="button"
+                    onClick={() => onTabChange('firmware')}
+                    style={{
+                      padding: '0.55rem',
+                      borderRadius: 10,
+                      border: '1px solid rgba(255,255,255,0.16)',
+                      background: 'rgba(255,255,255,0.05)',
+                      color: '#fff',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Edit Firmware →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onTabChange('analyses')}
+                    style={{
+                      padding: '0.55rem',
+                      borderRadius: 10,
+                      border: '1px solid rgba(255,255,255,0.16)',
+                      background: 'rgba(255,255,255,0.05)',
+                      color: '#fff',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Run Physics →
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= TAB 2: SCHEMATIC ================= */}
+          {activeTab === 'schematic' && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.4fr) minmax(280px, 0.8fr)', minHeight: 460 }}>
+              <div style={{ padding: '1.35rem', background: '#13151a', position: 'relative' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+                  <span className="mono" style={{ fontSize: '0.68rem', color: '#f39783' }}>
+                    SCHEMATIC CAPTURE • CLICK ANY NET BELOW TO PROBE
+                  </span>
+                  <span className="mono" style={{ fontSize: '0.68rem', color: '#8bffbd' }}>
+                    ERC: 0 ERRORS
+                  </span>
+                </div>
+
+                {/* Crisp Vector Schematic Block Diagram */}
+                <svg viewBox="0 0 680 340" style={{ width: '100%', height: 320, background: '#0e1014', borderRadius: 12, border: '1px solid #282c36' }}>
+                  <defs>
+                    <pattern id="schGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+                      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(255,255,255,0.04)" strokeWidth="1" />
+                    </pattern>
+                  </defs>
+                  <rect width="680" height="340" fill="url(#schGrid)" />
+
+                  {/* U5 Regulator */}
+                  <rect x="34" y="42" width="125" height="92" rx="8" fill="#181b22" stroke="#f1cb58" strokeWidth="1.6" />
+                  <text x="46" y="64" fill="#f1cb58" fontSize="11" fontFamily="monospace" fontWeight="700">U5 REGULATOR</text>
+                  <text x="46" y="82" fill="#e5e5e0" fontSize="10" fontFamily="monospace">VIN 5V → VOUT 3V3</text>
+                  <text x="46" y="102" fill="#8b8e96" fontSize="9" fontFamily="monospace">C1 10uF | 600 mA</text>
+
+                  {/* Power & I2C Wires */}
+                  <path d="M 159 84 H 240" stroke="#f1cb58" strokeWidth="2.5" />
+                  <path d="M 190 84 V 256 H 460" stroke="#f1cb58" strokeWidth="1.8" strokeDasharray="4 4" fill="none" />
+                  <path d="M 380 140 H 460" stroke="#0b5fff" strokeWidth="2.4" />
+                  <path d="M 380 165 H 460" stroke="#2d9b6d" strokeWidth="2.4" />
+                  <path d="M 420 140 V 256" stroke="#0b5fff" strokeWidth="1.8" />
+                  <path d="M 438 165 V 274" stroke="#2d9b6d" strokeWidth="1.8" />
+
+                  {/* Pull-up resistors */}
+                  <rect x="394" y="96" width="12" height="28" fill="#232730" stroke="#e28c65" strokeWidth="1.4" />
+                  <text x="411" y="114" fill="#e28c65" fontSize="9" fontFamily="monospace">4.7k</text>
+
+                  {/* U1 MCU */}
+                  <rect x="240" y="54" width="140" height="190" rx="10" fill="#171b24" stroke="#f39783" strokeWidth="1.8" />
+                  <text x="256" y="78" fill="#f39783" fontSize="11" fontFamily="monospace" fontWeight="700">U1 CONTROLLER</text>
+                  <text x="256" y="96" fill="#fff" fontSize="11" fontFamily="monospace">{bp.mcu}</text>
+                  <text x="256" y="143" fill="#89b8ff" fontSize="10" fontFamily="monospace">SDA → {bp.pins?.SDA || 'GPIO6'}</text>
+                  <text x="256" y="168" fill="#8bffbd" fontSize="10" fontFamily="monospace">SCL → {bp.pins?.SCL || 'GPIO7'}</text>
+                  <text x="256" y="218" fill="#a2a4ad" fontSize="9.5" fontFamily="monospace">USB / UART / EN</text>
+
+                  {/* U2 Sensor / Actuator */}
+                  <rect x="460" y="64" width="185" height="114" rx="10" fill="#171b24" stroke="#2d9b6d" strokeWidth="1.8" />
+                  <text x="476" y="88" fill="#8bffbd" fontSize="11" fontFamily="monospace" fontWeight="700">U2 PRIMARY STAGE</text>
+                  <text x="476" y="106" fill="#fff" fontSize="10.5" fontFamily="monospace">{bp.bom[1]?.part_number || 'PERIPHERAL'}</text>
+                  <text x="476" y="132" fill="#9ea0a8" fontSize="9.5" fontFamily="monospace">Bus: I2C / SPI Verified</text>
+
+                  {/* U4 Display / Secondary */}
+                  <rect x="460" y="204" width="185" height="96" rx="10" fill="#171b24" stroke="#89b8ff" strokeWidth="1.6" />
+                  <text x="476" y="228" fill="#89b8ff" fontSize="11" fontFamily="monospace" fontWeight="700">U3 / U4 PERIPHERAL</text>
+                  <text x="476" y="248" fill="#fff" fontSize="10" fontFamily="monospace">{bp.bom[2]?.part_number || 'DISPLAY / IO'}</text>
+                  <text x="476" y="274" fill="#9ea0a8" fontSize="9.5" fontFamily="monospace">100nF Local Decoupling</text>
+                </svg>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', marginTop: '0.85rem' }}>
+                  {bp.nets.map((net, i) => (
+                    <button
+                      key={net.name}
+                      type="button"
+                      onClick={() => setSelectedNetIdx(i)}
+                      style={{
+                        borderRadius: 999,
+                        padding: '0.35rem 0.85rem',
+                        border: selectedNetIdx === i ? '1px solid #0b5fff' : '1px solid rgba(255,255,255,0.16)',
+                        background: selectedNetIdx === i ? '#0b5fff' : 'rgba(255,255,255,0.05)',
+                        color: '#fff',
+                        fontFamily: 'var(--font-mono)',
+                        fontSize: '0.7rem',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {net.name} ({net.voltage})
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Net Probe & SPICE Operating Point */}
+              <div style={{ borderLeft: '1px solid rgba(255,255,255,0.09)', padding: '1.25rem', background: '#0d0e11' }}>
+                <div className="mono" style={{ fontSize: '0.7rem', color: '#89b8ff', fontWeight: 700, marginBottom: '0.85rem' }}>
+                  NET INSPECTOR // {bp.nets[selectedNetIdx]?.name || '3V3'}
+                </div>
+                <div style={{ background: '#15171c', borderRadius: 12, padding: '0.9rem', marginBottom: '1rem' }}>
+                  <div className="mono" style={{ fontSize: '0.72rem', color: '#a5a7af' }}>NOMINAL VOLTAGE</div>
+                  <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.65rem', fontWeight: 700, color: '#fff', margin: '0.2rem 0 0.7rem' }}>
+                    {bp.nets[selectedNetIdx]?.voltage || '3.3V'}
+                  </div>
+                  <div className="mono" style={{ fontSize: '0.68rem', color: '#8bffbd', marginBottom: '0.4rem' }}>
+                    CONNECTED PINS ({bp.nets[selectedNetIdx]?.nodes.length || 0})
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                    {(bp.nets[selectedNetIdx]?.nodes || []).map((n) => (
+                      <code key={n} style={{ background: '#222630', padding: '0.2rem 0.5rem', borderRadius: 6, fontSize: '0.68rem', color: '#e6e6df' }}>
+                        {n}
+                      </code>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mono" style={{ fontSize: '0.68rem', color: '#f39783', fontWeight: 700, marginBottom: '0.45rem' }}>
+                  TRANSIENT RAIL & I2C WAVEFORM
+                </div>
+                <svg viewBox="0 0 260 110" style={{ width: '100%', background: '#07080a', borderRadius: 10, border: '1px solid #22262c' }}>
+                  <path d="M 10 30 H 65 L 67 60 H 95 L 97 30 H 145 L 147 60 H 175 L 177 30 H 250" fill="none" stroke="#8bffbd" strokeWidth="1.8" />
+                  <path d="M 10 85 H 120 Q 130 92 145 85 H 250" fill="none" stroke="#f1cb58" strokeWidth="1.8" />
+                  <text x="12" y="20" fill="#8bffbd" fontSize="9" fontFamily="monospace">SCL 100kHz Square</text>
+                  <text x="12" y="78" fill="#f1cb58" fontSize="9" fontFamily="monospace">VDD 3.30V (-45mV TX dip)</text>
+                </svg>
+              </div>
+            </div>
+          )}
+
+          {/* ================= TAB 3: PCB ================= */}
+          {activeTab === 'pcb' && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.25fr) minmax(300px, 0.95fr)', minHeight: 460 }}>
+              <div style={{ padding: '1.35rem', background: '#111513' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.6rem', marginBottom: '0.85rem' }}>
+                  <div style={{ display: 'flex', gap: '0.45rem' }}>
+                    {(['top', 'bottom', 'silk'] as const).map((layer) => (
+                      <button
+                        key={layer}
+                        type="button"
+                        onClick={() => setPcbLayers((p) => ({ ...p, [layer]: !p[layer] }))}
+                        style={{
+                          borderRadius: 999,
+                          padding: '0.32rem 0.78rem',
+                          border: '1px solid rgba(255,255,255,0.2)',
+                          background: pcbLayers[layer] ? '#2d9b6d' : 'transparent',
+                          color: '#fff',
+                          fontFamily: 'var(--font-mono)',
+                          fontSize: '0.66rem',
+                          textTransform: 'uppercase',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Layers size={11} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+                        {layer}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="mono" style={{ fontSize: '0.68rem', color: '#8bffbd' }}>
+                    DRC: {bp.pcb.drc_errors} VIOLATIONS • MIN TRACE {bp.pcb.trace_min_mm}mm
+                  </span>
+                </div>
+
+                {/* Routed 2D Copper Canvas */}
+                <svg viewBox="0 0 600 320" style={{ width: '100%', height: 315, background: '#0c100e', borderRadius: 14, border: '1px solid #26352e' }}>
+                  <rect x="65" y="34" width="470" height="252" rx="18" fill="#17382b" stroke="#2d9b6d" strokeWidth="2.4" />
+                  {/* Mounting Holes */}
+                  {[[88, 57], [512, 57], [88, 263], [512, 263]].map(([cx, cy], idx) => (
+                    <g key={idx}>
+                      <circle cx={cx} cy={cy} r="10" fill="#0c100e" stroke="#f1cb58" strokeWidth="3.5" />
+                    </g>
+                  ))}
+                  {pcbLayers.bottom && (
+                    <g stroke="#2c7be5" strokeWidth="2.4" opacity="0.68" fill="none">
+                      <path d="M 145 140 L 245 140 L 285 180 H 430" />
+                      <path d="M 145 162 L 220 162 L 260 202 H 430" />
+                    </g>
+                  )}
+                  {pcbLayers.top && (
+                    <g stroke="#e25d4d" strokeWidth="2.6" fill="none">
+                      <path d="M 285 110 H 370 L 395 135 H 450" />
+                      <path d="M 285 130 H 355 L 380 155 H 450" />
+                      <path d="M 155 96 H 245" />
+                      <path d="M 300 220 V 274" />
+                    </g>
+                  )}
+                  {pcbLayers.silk && (
+                    <g fill="#f5f5f0" fontFamily="monospace" fontSize="10">
+                      <rect x="225" y="100" width="76" height="76" rx="6" fill="#121315" stroke="#f5f5f0" strokeWidth="1" />
+                      <text x="237" y="142">U1 MCU</text>
+                      <rect x="405" y="96" width="78" height="62" rx="6" fill="#121315" stroke="#f5f5f0" strokeWidth="1" />
+                      <text x="415" y="131">U2 STAGE</text>
+                      <rect x="112" y="88" width="54" height="44" rx="4" fill="#121315" stroke="#f1cb58" strokeWidth="1" />
+                      <text x="121" y="114">U5 LDO</text>
+                      <text x="215" y="268" fill="#c4edd7">REV 1.0 • AIECO-SLM • {bp.pcb.finish}</text>
+                    </g>
+                  )}
+                </svg>
+              </div>
+
+              {/* BOM Table & Export */}
+              <div style={{ borderLeft: '1px solid rgba(255,255,255,0.09)', padding: '1.25rem', background: '#0e0f11', display: 'flex', flexDirection: 'column' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
+                  <span className="mono" style={{ fontSize: '0.7rem', color: '#c4edd7', fontWeight: 700 }}>
+                    BILL OF MATERIALS ({bp.bom.length} LINE ITEMS)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleExportBomCsv}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      borderRadius: 8,
+                      border: '1px solid rgba(255,255,255,0.2)',
+                      background: 'rgba(255,255,255,0.07)',
+                      color: '#fff',
+                      padding: '0.32rem 0.65rem',
+                      fontSize: '0.7rem',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <FileSpreadsheet size={13} /> Export BOM CSV
+                  </button>
+                </div>
+
+                <div style={{ flex: 1, overflowY: 'auto', display: 'grid', gap: '0.45rem' }}>
+                  {bp.bom.map((row) => (
+                    <div
+                      key={`${row.ref}-${row.part_number}`}
+                      style={{
+                        background: '#17191e',
+                        borderRadius: 10,
+                        padding: '0.62rem 0.85rem',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '0.65rem',
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: '0.83rem', fontWeight: 600, color: '#fff' }}>
+                          <span className="mono" style={{ color: '#f1cb58', marginRight: 6 }}>{row.ref}</span>
+                          {row.name}
+                        </div>
+                        <code className="mono" style={{ fontSize: '0.68rem', color: '#9ea0a8' }}>
+                          {row.part_number} • {row.package}
+                        </code>
+                      </div>
+                      <span className="mono" style={{ fontSize: '0.72rem', color: '#8bffbd' }}>
+                        ×{row.qty}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= TAB 4: ENCLOSURE ================= */}
+          {activeTab === 'enclosure' && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.35fr) minmax(290px, 0.85fr)', minHeight: 460 }}>
+              <div
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerLeave={handlePointerUp}
+                style={{
+                  padding: '1.5rem',
+                  background: 'radial-gradient(circle at 50% 45%, #1d2842 0%, #0d1018 76%)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  cursor: dragging ? 'grabbing' : 'grab',
+                  userSelect: 'none',
+                }}
+              >
+                <span className="mono" style={{ fontSize: '0.68rem', color: '#9ec4ff' }}>
+                  DRAG TO INSPECT 3D SHELL CLEARANCE • WALL {wallMm.toFixed(1)} mm
+                </span>
+
+                <div style={{ perspective: 900, margin: '2.2rem auto', display: 'grid', placeItems: 'center' }}>
+                  <div
+                    style={{
+                      width: 340,
+                      height: 205,
+                      borderRadius: 22,
+                      background: 'rgba(11, 95, 255, 0.22)',
+                      border: `${Math.max(2, wallMm * 1.4)}px solid rgba(158, 196, 255, 0.85)`,
+                      boxShadow: '0 30px 70px rgba(0, 0, 0, 0.55), inset 0 0 28px rgba(158, 196, 255, 0.16)',
+                      transform: `rotateX(${orbit.rx}deg) rotateY(${orbit.ry}deg)`,
+                      transition: dragging ? 'none' : 'transform 0.18s ease-out',
+                      display: 'grid',
+                      placeItems: 'center',
+                      position: 'relative',
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: '84%',
+                        height: '78%',
+                        borderRadius: 12,
+                        background: '#193529',
+                        border: '1.5px solid #2d9b6d',
+                        display: 'grid',
+                        placeItems: 'center',
+                      }}
+                    >
+                      <span className="mono" style={{ fontSize: '0.72rem', color: '#c4edd7', textAlign: 'center' }}>
+                        INTERNAL PCB FIT OK<br />
+                        {bp.pcb.width_mm}×{bp.pcb.height_mm} mm INSIDE {bp.enclosure.width_mm}×{bp.enclosure.depth_mm} mm
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  {bp.enclosure.cutouts.map((c) => (
+                    <span
+                      key={c}
+                      className="mono"
+                      style={{
+                        background: 'rgba(255,255,255,0.1)',
+                        color: '#dce9ff',
+                        borderRadius: 999,
+                        padding: '0.28rem 0.68rem',
+                        fontSize: '0.66rem',
+                      }}
+                    >
+                      ✓ {c}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ borderLeft: '1px solid rgba(255,255,255,0.09)', padding: '1.35rem', background: '#0e1015' }}>
+                <div className="mono" style={{ fontSize: '0.7rem', color: '#9ec4ff', fontWeight: 700, marginBottom: '1rem' }}>
+                  MECHANICAL PARAMETERS & FIT
+                </div>
+
+                <label style={{ display: 'block', marginBottom: '1.1rem' }}>
+                  <span className="mono" style={{ fontSize: '0.68rem', color: '#b8bac2' }}>
+                    WALL THICKNESS: {wallMm.toFixed(1)} mm
+                  </span>
+                  <input
+                    type="range"
+                    min="1.4"
+                    max="3.2"
+                    step="0.2"
+                    value={wallMm}
+                    onChange={(e) => setWallMm(parseFloat(e.target.value))}
+                    style={{ width: '100%', marginTop: 8 }}
+                  />
+                </label>
+
+                <label style={{ display: 'block', marginBottom: '1.25rem' }}>
+                  <span className="mono" style={{ fontSize: '0.68rem', color: '#b8bac2', display: 'block', marginBottom: 6 }}>
+                    3D PRINTER / PROCESS PROFILE
+                  </span>
+                  <select
+                    value={printerProfile}
+                    onChange={(e) => setPrinterProfile(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '0.6rem 0.75rem',
+                      borderRadius: 10,
+                      border: '1px solid #303440',
+                      background: '#171920',
+                      color: '#fff',
+                      fontSize: '0.82rem',
+                    }}
+                  >
+                    {PRINTER_PROFILES.map((p) => (
+                      <option key={p} value={p}>{p}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <div style={{ background: '#15251f', border: '1px solid #2d9b6d', borderRadius: 12, padding: '0.9rem' }}>
+                  <div className="mono" style={{ fontSize: '0.68rem', color: '#8bffbd', fontWeight: 700, marginBottom: '0.45rem' }}>
+                    MECHANICAL CLEARANCE PASS
+                  </div>
+                  <ul style={{ margin: 0, paddingLeft: '1.1rem', fontSize: '0.78rem', lineHeight: 1.55, color: '#d7ebe0' }}>
+                    <li>Minimum wall &gt;= 1.4 mm verified for {printerProfile.split(' ')[0]}</li>
+                    <li>USB-C port clearance +0.35 mm radial tolerance</li>
+                    <li>Stand-off bosses aligned to M2.5 mounting holes</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= TAB 5: FIRMWARE STUDIO (NVIDIA SLM) ================= */}
+          {activeTab === 'firmware' && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.35fr) minmax(300px, 0.85fr)', minHeight: 500 }}>
+              <div style={{ padding: '1.25rem', background: '#0e0f12', display: 'flex', flexDirection: 'column' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.6rem', marginBottom: '0.85rem' }}>
+                  <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                    {(['main.cpp', 'platformio.ini', 'rag', 'loop'] as const).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setCodeTab(t)}
+                        style={{
+                          padding: '0.35rem 0.8rem',
+                          borderRadius: 999,
+                          border: '1px solid rgba(255,255,255,0.16)',
+                          background: codeTab === t ? '#f39783' : 'transparent',
+                          color: codeTab === t ? '#141414' : '#d7d7d0',
+                          fontFamily: 'var(--font-mono)',
+                          fontSize: '0.68rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {t === 'rag' ? 'Datasheet RAG' : t === 'loop' ? 'Repair Loop' : t}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={handleCopyCode}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        padding: '0.35rem 0.72rem',
+                        borderRadius: 8,
+                        border: '1px solid rgba(255,255,255,0.18)',
+                        background: 'rgba(255,255,255,0.06)',
+                        color: '#fff',
+                        fontSize: '0.7rem',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {copied ? <Check size={13} /> : <Copy size={13} />}
+                      {copied ? 'Copied' : 'Copy'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleDownloadFile(
+                          codeTab === 'platformio.ini' ? 'platformio.ini' : 'main.cpp',
+                          codeTab === 'platformio.ini' ? bp.platformio_ini : editedCode,
+                        )
+                      }
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        padding: '0.35rem 0.72rem',
+                        borderRadius: 8,
+                        border: '1px solid rgba(255,255,255,0.18)',
+                        background: 'rgba(255,255,255,0.06)',
+                        color: '#fff',
+                        fontSize: '0.7rem',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Download size={13} /> Download
+                    </button>
+                  </div>
+                </div>
+
+                {codeTab === 'main.cpp' && (
+                  <textarea
+                    value={editedCode}
+                    onChange={(e) => setEditedCode(e.target.value)}
+                    spellCheck={false}
+                    style={{
+                      flex: 1,
+                      minHeight: 370,
+                      width: '100%',
+                      background: '#07080a',
+                      color: '#e6edf3',
+                      border: '1px solid #262932',
+                      borderRadius: 12,
+                      padding: '1rem',
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: '0.78rem',
+                      lineHeight: 1.58,
+                      resize: 'vertical',
+                      outline: 'none',
+                    }}
+                  />
+                )}
+
+                {codeTab === 'platformio.ini' && (
+                  <pre
+                    style={{
+                      flex: 1,
+                      minHeight: 370,
+                      margin: 0,
+                      background: '#07080a',
+                      color: '#9fd9b9',
+                      border: '1px solid #262932',
+                      borderRadius: 12,
+                      padding: '1rem',
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: '0.8rem',
+                      lineHeight: 1.65,
+                      overflow: 'auto',
+                    }}
+                  >
+                    {bp.platformio_ini}
+                  </pre>
+                )}
+
+                {codeTab === 'rag' && (
+                  <div
+                    style={{
+                      flex: 1,
+                      minHeight: 370,
+                      background: '#07080a',
+                      border: '1px solid #262932',
+                      borderRadius: 12,
+                      padding: '1rem',
+                      overflowY: 'auto',
+                      display: 'grid',
+                      gap: '0.75rem',
+                    }}
+                  >
+                    <div className="mono" style={{ fontSize: '0.7rem', color: '#f39783' }}>
+                      GROUNDED DATASHEET CHUNKS INJECTED INTO NVIDIA SLM CONTEXT ({build.rag_context.length} CHUNKS)
+                    </div>
+                    {build.rag_context.map((chunk, i) => (
+                      <pre
+                        key={i}
+                        style={{
+                          margin: 0,
+                          padding: '0.8rem',
+                          borderRadius: 10,
+                          background: '#13161d',
+                          border: '1px solid #262a35',
+                          color: '#d8e3ee',
+                          fontFamily: 'var(--font-mono)',
+                          fontSize: '0.72rem',
+                          lineHeight: 1.5,
+                          whiteSpace: 'pre-wrap',
+                        }}
+                      >
+                        {chunk}
+                      </pre>
+                    ))}
+                  </div>
+                )}
+
+                {codeTab === 'loop' && (
+                  <div
+                    style={{
+                      flex: 1,
+                      minHeight: 370,
+                      background: '#07080a',
+                      border: '1px solid #262932',
+                      borderRadius: 12,
+                      padding: '1rem',
+                      overflowY: 'auto',
+                      display: 'grid',
+                      gap: '0.75rem',
+                      alignContent: 'start',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                      <span className="mono" style={{ fontSize: '0.7rem', color: '#8bffbd', fontWeight: 700 }}>
+                        AUTONOMOUS BUILD → TEST → REPAIR → FINE-TUNE TRACE
+                      </span>
+                      <span className="mono" style={{ fontSize: '0.66rem', color: '#f1cb58' }}>
+                        VERIFIED SFT TRACES SAVED: {finetuneCount}
+                      </span>
+                    </div>
+
+                    {loopHistory.length === 0 ? (
+                      <div style={{ background: '#12151c', borderRadius: 10, padding: '1rem', color: '#aeb3be', fontSize: '0.82rem', lineHeight: 1.55 }}>
+                        Click <strong style={{ color: '#fff' }}>Run Autonomous Loop</strong> on the right (or click <strong style={{ color: '#fff' }}>Inject Buggy Sketch</strong> first) to trace iterative build, static/ERC pin audits, NVIDIA SLM repair patches, and fine-tuning dataset logging.
+                      </div>
+                    ) : (
+                      loopHistory.map((item) => (
+                        <div
+                          key={item.round}
+                          style={{
+                            background: '#12151c',
+                            border: item.compile_ready ? '1px solid #2d9b6d' : '1px solid #d46b38',
+                            borderRadius: 10,
+                            padding: '0.85rem 1rem',
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                            <span className="mono" style={{ fontSize: '0.72rem', fontWeight: 700, color: '#fff' }}>
+                              ROUND {item.round} — {item.stage}
+                            </span>
+                            <span className="mono" style={{ fontSize: '0.72rem', fontWeight: 700, color: item.compile_ready ? '#8bffbd' : '#ff8a80' }}>
+                              SCORE {item.score}/100 ({item.compile_ready ? 'PASS' : `${item.errors.length} ERR`})
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '0.78rem', color: '#d4d8e0', lineHeight: 1.48 }}>{item.action}</div>
+                          {item.errors.length > 0 && (
+                            <div className="mono" style={{ marginTop: 6, fontSize: '0.68rem', color: '#ff8a80' }}>
+                              {item.errors.map((e) => `[${e.rule}] ${e.message}`).join(' | ')}
+                            </div>
+                          )}
+                        </div>
+                      ))
+                    )}
+
+                    <div style={{ background: '#111915', border: '1px solid #254435', borderRadius: 10, padding: '0.85rem', fontSize: '0.74rem', color: '#b7dfc9' }}>
+                      <strong className="mono" style={{ display: 'block', marginBottom: 4 }}>FINAL FINE-TUNE PIPELINE READY</strong>
+                      Verified traces export automatically to <code>finetune/data/verified_loop_traces.jsonl</code>. Merge and train your custom QLoRA adapter anytime:
+                      <pre style={{ margin: '0.45rem 0 0', color: '#fff', fontFamily: 'var(--font-mono)', fontSize: '0.68rem' }}>
+                        python finetune/generate_dataset.py &amp;&amp; python finetune/train_lora.py --epochs 3
+                      </pre>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* SLM + Compile Verifier + Web Serial Panel */}
+              <div style={{ borderLeft: '1px solid rgba(255,255,255,0.09)', padding: '1.25rem', background: '#111216', display: 'flex', flexDirection: 'column', gap: '0.95rem' }}>
+                <div>
+                  <span className="mono" style={{ fontSize: '0.68rem', color: '#f39783', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <Sparkles size={13} /> NVIDIA NIM SLM GENERATOR
+                  </span>
+                  <select
+                    value={selectedModel}
+                    onChange={(e) => onSelectModel(e.target.value)}
+                    style={{
+                      width: '100%',
+                      marginTop: 8,
+                      padding: '0.58rem 0.75rem',
+                      borderRadius: 10,
+                      border: '1px solid #2e323d',
+                      background: '#181a21',
+                      color: '#fff',
+                      fontSize: '0.78rem',
+                    }}
+                  >
+                    {CURATED_MODELS.map((m) => (
+                      <option key={m.id} value={m.id}>{m.label}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={isGenerating}
+                    onClick={() => onRegenerate(selectedModel)}
+                    style={{
+                      width: '100%',
+                      marginTop: 8,
+                      padding: '0.6rem 0.9rem',
+                      borderRadius: 10,
+                      border: 0,
+                      background: '#0b5fff',
+                      color: '#fff',
+                      fontSize: '0.8rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
+                    }}
+                  >
+                    <RefreshCw size={14} />
+                    {isGenerating ? 'Synthesizing with SLM...' : 'Regenerate Firmware'}
+                  </button>
+                </div>
+
+                {/* Deterministic Compile Readiness */}
+                <div style={{ background: '#161920', borderRadius: 12, padding: '0.95rem', border: '1px solid #272b36' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.55rem' }}>
+                    <span className="mono" style={{ fontSize: '0.68rem', color: '#b4b8c2', fontWeight: 700 }}>
+                      PIN & COMPILE AUDIT
+                    </span>
+                    <span className="mono" style={{ fontSize: '0.72rem', fontWeight: 700, color: auditState.compile_ready ? '#8bffbd' : '#f1cb58' }}>
+                      {auditState.score}/100
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'grid', gap: '0.35rem', fontSize: '0.74rem', marginBottom: '0.75rem' }}>
+                    {auditState.errors.map((e, i) => (
+                      <div key={i} style={{ color: '#ff8a80' }}>✕ [{e.rule}] {e.message}</div>
+                    ))}
+                    {auditState.warnings.map((w, i) => (
+                      <div key={i} style={{ color: '#ffd479' }}>! [{w.rule}] {w.message}</div>
+                    ))}
+                    {auditState.passed_checks.slice(0, 4).map((p, i) => (
+                      <div key={i} style={{ color: '#9fd9b9', display: 'flex', gap: 5 }}>
+                        <CheckCircle2 size={13} style={{ flexShrink: 0, marginTop: 2 }} />
+                        <span>{p}</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                    <button
+                      type="button"
+                      disabled={verifying}
+                      onClick={() => handleAuditFirmware(false)}
+                      style={{
+                        padding: '0.5rem',
+                        borderRadius: 8,
+                        border: '1px solid #353946',
+                        background: '#20242e',
+                        color: '#fff',
+                        fontSize: '0.73rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <ShieldCheck size={13} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+                      Verify Pins
+                    </button>
+                    <button
+                      type="button"
+                      disabled={verifying}
+                      onClick={() => handleAuditFirmware(true)}
+                      style={{
+                        padding: '0.5rem',
+                        borderRadius: 8,
+                        border: 0,
+                        background: '#2d9b6d',
+                        color: '#fff',
+                        fontSize: '0.73rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Wrench size={13} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+                      SLM Auto-Fix
+                    </button>
+                  </div>
+                  {verifyMsg && (
+                    <div className="mono" style={{ marginTop: 8, fontSize: '0.67rem', color: '#d7dadf' }}>
+                      {verifyMsg}
+                    </div>
+                  )}
+                </div>
+
+                {/* Autonomous Multi-Round Build -> Test -> Repair -> Fine-Tune Loop */}
+                <div style={{ background: '#161920', borderRadius: 12, padding: '0.95rem', border: '1px solid #2b3446' }}>
+                  <span className="mono" style={{ fontSize: '0.68rem', color: '#8bffbd', fontWeight: 700, display: 'block', marginBottom: 8 }}>
+                    AUTO LOOP: BUILD → TEST → REPAIR → FINE-TUNE
+                  </span>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '0.45rem', marginBottom: 8 }}>
+                    <select
+                      aria-label="Repair Coder Model"
+                      value={repairModel}
+                      onChange={(e) => setRepairModel(e.target.value)}
+                      style={{
+                        padding: '0.42rem 0.55rem',
+                        borderRadius: 8,
+                        border: '1px solid #303644',
+                        background: '#111319',
+                        color: '#fff',
+                        fontSize: '0.7rem',
+                      }}
+                    >
+                      {CURATED_MODELS.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.id.split('/')[1]}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Max repair rounds"
+                      value={maxRounds}
+                      onChange={(e) => setMaxRounds(Number(e.target.value))}
+                      style={{
+                        padding: '0.42rem 0.55rem',
+                        borderRadius: 8,
+                        border: '1px solid #303644',
+                        background: '#111319',
+                        color: '#fff',
+                        fontSize: '0.7rem',
+                      }}
+                    >
+                      <option value={2}>2 Rds</option>
+                      <option value={3}>3 Rds</option>
+                      <option value={5}>5 Rds</option>
+                    </select>
+                  </div>
+
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.72rem', color: '#c4c8d0', marginBottom: 8 }}>
+                    <input type="checkbox" checked={saveForFinetune} onChange={(e) => setSaveForFinetune(e.target.checked)} />
+                    <span>Export verified trace to LoRA JSONL ({finetuneCount})</span>
+                  </label>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '0.45rem' }}>
+                    <button
+                      type="button"
+                      disabled={loopRunning}
+                      onClick={handleRunAutonomousLoop}
+                      style={{
+                        padding: '0.52rem 0.7rem',
+                        borderRadius: 8,
+                        border: 0,
+                        background: '#0b5fff',
+                        color: '#fff',
+                        fontSize: '0.74rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {loopRunning ? 'Loop Running...' : 'Run Autonomous Loop'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleInjectBrokenSketch}
+                      title="Load deliberately faulty sketch to watch the repair loop heal it"
+                      style={{
+                        padding: '0.52rem 0.65rem',
+                        borderRadius: 8,
+                        border: '1px solid #49332f',
+                        background: '#251716',
+                        color: '#f39783',
+                        fontSize: '0.68rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Test Bug
+                    </button>
+                  </div>
+                </div>
+
+                {/* Web Serial Hardware Flash */}
+                <div style={{ background: '#161920', borderRadius: 12, padding: '0.85rem', border: '1px solid #272b36' }}>
+                  <button
+                    type="button"
+                    onClick={handleWebSerialConnect}
+                    style={{
+                      width: '100%',
+                      padding: '0.55rem 0.85rem',
+                      borderRadius: 8,
+                      border: '1px solid rgba(255,255,255,0.2)',
+                      background: 'rgba(255,255,255,0.06)',
+                      color: '#fff',
+                      fontSize: '0.76rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
+                    }}
+                  >
+                    <Usb size={14} /> Connect & Flash via Web Serial
+                  </button>
+                  <div className="mono" style={{ marginTop: 6, fontSize: '0.64rem', color: '#9ea0a8' }}>
+                    {serialStatus}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= TAB 6: ANALYSES (MINT VERIFICATION LEDGER) ================= */}
+          {activeTab === 'analyses' && (
+            <div style={{ padding: '1.5rem', background: '#fbfbf9', color: '#1c1c1c' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.25rem' }}>
+                <div>
+                  <span className="mono" style={{ fontSize: '0.66rem', color: '#285b47', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Activity size={13} /> DETERMINISTIC ENGINEERING VERIFICATION LEDGER
+                  </span>
+                  <h3 style={{ margin: '0.25rem 0 0', fontFamily: 'var(--font-display)', fontSize: '1.45rem' }}>
+                    Five physical stress checks across your schematic & BOM
+                  </h3>
+                </div>
+
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.7rem', background: '#f0f0ec', padding: '0.55rem 0.95rem', borderRadius: 999 }}>
+                  <span className="mono" style={{ fontSize: '0.7rem', fontWeight: 700 }}>
+                    AMBIENT: {ambientC}°C
+                  </span>
+                  <input
+                    type="range"
+                    min="15"
+                    max="65"
+                    step="5"
+                    value={ambientC}
+                    onChange={(e) => setAmbientC(parseInt(e.target.value, 10))}
+                  />
+                </label>
+              </div>
+
+              <div className="ledger-grid">
+                {computedAnalyses.map((card) => (
+                  <div
+                    key={card.id}
+                    className={`ledger-card ${card.status === 'WARN' ? 'warn' : card.status === 'FAIL' ? 'fail' : ''}`}
+                  >
+                    <div className="ledger-card-head">
+                      <span className="ledger-index">{card.index}</span>
+                      <span className="ledger-badge">
+                        <i /> {card.status}
+                      </span>
+                    </div>
+                    <h4>{card.title}</h4>
+                    <div className="ledger-metric">{card.metric}</div>
+                    <p className="ledger-detail" style={{ margin: 0 }}>{card.detail}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}

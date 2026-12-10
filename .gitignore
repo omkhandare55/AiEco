@@ -1,0 +1,32 @@
+# Secrets & environment variables (NEVER commit NVIDIA_API_KEY)
+.env
+*.env
+!.env.example
+backend/.env
+
+# Python / FastAPI
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Node / Vite frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+*.local
+
+# Fine-tuning checkpoints & large model weights
+finetune/adapters/
+*.safetensors
+*.bin
+*.gguf
+finetune/data/*.jsonl
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
