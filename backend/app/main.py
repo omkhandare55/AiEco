@@ -42,6 +42,7 @@ from .nvidia_client import (
 from .pdf_rag import ingest_datasheet_pdf, retrieve_datasheet_passages
 from .physics_verifier import (
     deterministic_quick_repair,
+    enrich_bom_with_catalog,
     run_physics_analyses,
     verify_firmware_static,
 )
@@ -157,6 +158,22 @@ def _infer_template_id(prompt: str, hint: str | None) -> str:
     if hint:
         return hint
     lower_p = prompt.lower()
+    if any(w in lower_p for w in ["ws2812", "neopixel", "led strip", "wled"]):
+        return "wifi-led-strip"
+    if any(w in lower_p for w in ["w5500", "ethernet", "din-rail", "gateway"]):
+        return "din-rail-gateway"
+    if any(w in lower_p for w in ["macro pad", "macropad", "keyboard"]):
+        return "macro-pad"
+    if any(w in lower_p for w in ["ili9341", "handheld", "game console", "tft"]):
+        return "game-console"
+    if any(w in lower_p for w in ["bms", "16s", "lifepo4"]):
+        return "16s-bms"
+    if any(w in lower_p for w in ["tja1051", "can fd", "can-fd", "obd"]):
+        return "can-fleet-logger"
+    if any(w in lower_p for w in ["ecg", "heart"]):
+        return "ecg-patch"
+    if any(w in lower_p for w in ["lora", "soil"]):
+        return "lora-soil-probe"
     if any(w in lower_p for w in ["hc-sr04", "ultrasonic", "sonar", "distance"]):
         return "ultrasonic-ranger"
     if any(w in lower_p for w in ["bme280", "bmp280", "weather", "barometer"]):
@@ -371,6 +388,7 @@ async def generate_build(
         fallback_blueprint=fallback_bp,
         api_key=x_nvidia_api_key,
     )
+    blueprint["bom"] = enrich_bom_with_catalog(blueprint.get("bom"))
 
     analyses = run_physics_analyses(
         bom=blueprint.get("bom", []),
@@ -515,6 +533,7 @@ async def build_test_repair_loop(
 
     if req.initial_code is not None and req.initial_code.strip():
         blueprint["firmware_code"] = req.initial_code
+    blueprint["bom"] = enrich_bom_with_catalog(blueprint.get("bom"))
 
     analyses = run_physics_analyses(
         bom=blueprint.get("bom", []),

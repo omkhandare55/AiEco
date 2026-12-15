@@ -146,6 +146,7 @@ export function WorkspaceStage({
   const [dragOrigin, setDragOrigin] = useState({ x: 0, y: 0 });
   const [poweredOn, setPoweredOn] = useState(true);
   const [serialLines, setSerialLines] = useState<string[]>(bp.telemetry || []);
+  const [sampleIdx, setSampleIdx] = useState(0);
   const [simTargetPart, setSimTargetPart] = useState<string>('device');
 
   const handleComponentTelemetry = useCallback((line: string) => {
@@ -203,6 +204,7 @@ export function WorkspaceStage({
     setEditedCode(bp.firmware_code);
     setAuditState(build.firmware_audit);
     setSerialLines(bp.telemetry || []);
+    setSampleIdx(0);
     setSimTargetPart('device');
     setWallMm(bp.enclosure?.wall_mm || 2.0);
     setCompilerResult(build.compiler || null);
@@ -578,6 +580,13 @@ export function WorkspaceStage({
   const unpricedBomCount = bp.bom.filter((item) => item.unit_cost_usd === undefined || item.unit_cost_usd === null).length;
   const effectiveAvgMa = Math.max(1, typMa * (dutyPct / 100) + typMa * 0.15 * (1 - dutyPct / 100));
   const estBatteryHours = (batteryMah / effectiveAvgMa) * 0.85;
+  const powerBomItem = bp.bom.find((b) =>
+    /ap2112|ams1117|lm2596|tps55289|bq25895|si2301|ldo|buck|charger|power/i.test(`${b.slug || ''} ${b.part_number} ${b.name}`),
+  );
+  const hasI2cBus = Boolean(bp.pins?.SDA || bp.pins?.SCL || bp.nets.some((n) => /i2c/i.test(n.name)));
+  const primarySignal1 = bp.pins?.SDA ? `SDA → ${bp.pins.SDA}` : pinEntries[0] ? `${pinEntries[0][0]} → ${pinEntries[0][1]}` : 'IO1';
+  const primarySignal2 = bp.pins?.SCL ? `SCL → ${bp.pins.SCL}` : pinEntries[1] ? `${pinEntries[1][0]} → ${pinEntries[1][1]}` : 'IO2';
+  const primarySignal3 = pinEntries[2] ? `${pinEntries[2][0]} → ${pinEntries[2][1]}` : 'USB / EN';
 
   return (
     <section id="workbench" className="platform-workflow">
@@ -772,6 +781,8 @@ export function WorkspaceStage({
                         componentSlug={picked?.slug || bp.id}
                         partNumber={picked?.part_number || bp.mcu}
                         title={picked?.name || bp.title}
+                        interfaceType={hasI2cBus ? 'I2C / Digital' : pinEntries.slice(0, 2).map(([k]) => k).join(' / ') || 'Embedded Bus'}
+                        voltageRange={bp.nets[0]?.voltage || '3.3V'}
                         mcu={bp.mcu}
                         pins={bp.pins}
                         onTelemetryTick={handleComponentTelemetry}
@@ -972,12 +983,17 @@ export function WorkspaceStage({
                   </span>
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      const frames = bp.telemetry || [];
+                      const nextLine = frames.length > 0
+                        ? frames[sampleIdx % frames.length]
+                        : `${bp.mcu} OK (${bp.bom.length} BOM components)`;
+                      setSampleIdx((n) => n + 1);
                       setSerialLines((prev) => [
-                        ...prev.slice(-6),
-                        `[${new Date().toLocaleTimeString()}] [SIM PREVIEW] ${bp.telemetry?.[0] || `${bp.mcu} OK (${bp.bom.length} BOM components)`}`,
-                      ])
-                    }
+                        ...prev.slice(-18),
+                        `[${new Date().toLocaleTimeString()}] [SIM PREVIEW] ${nextLine}`,
+                      ]);
+                    }}
                     style={{
                       background: 'rgba(255,255,255,0.08)',
                       color: '#fff',
@@ -1121,10 +1137,10 @@ export function WorkspaceStage({
                   {/* Power Stage from BOM */}
                   <rect x="34" y="42" width="125" height="92" rx="8" fill="#181b22" stroke="#f1cb58" strokeWidth="1.6" />
                   <text x="46" y="64" fill="#f1cb58" fontSize="11" fontFamily="monospace" fontWeight="700">POWER STAGE</text>
-                  <text x="46" y="82" fill="#e5e5e0" fontSize="10" fontFamily="monospace">{(bp.bom[4]?.part_number || bp.bom[3]?.part_number || '5V -> 3V3').slice(0, 15)}</text>
+                  <text x="46" y="82" fill="#e5e5e0" fontSize="10" fontFamily="monospace">{(powerBomItem?.part_number || bp.nets[0]?.voltage || '3.3V REG').slice(0, 15)}</text>
                   <text x="46" y="102" fill="#8b8e96" fontSize="9" fontFamily="monospace">{bp.nets[0]?.voltage || '3.3V'} Rail</text>
 
-                  {/* Power & I2C Wires */}
+                  {/* Power & Signal Bus Traces */}
                   <path d="M 159 84 H 240" stroke="#f1cb58" strokeWidth="2.5" />
                   <path d="M 190 84 V 256 H 460" stroke="#f1cb58" strokeWidth="1.8" strokeDasharray="4 4" fill="none" />
                   <path d="M 380 140 H 460" stroke="#0b5fff" strokeWidth="2.4" />
@@ -1132,29 +1148,33 @@ export function WorkspaceStage({
                   <path d="M 420 140 V 256" stroke="#0b5fff" strokeWidth="1.8" />
                   <path d="M 438 165 V 274" stroke="#2d9b6d" strokeWidth="1.8" />
 
-                  {/* Pull-up resistors */}
-                  <rect x="394" y="96" width="12" height="28" fill="#232730" stroke="#e28c65" strokeWidth="1.4" />
-                  <text x="411" y="114" fill="#e28c65" fontSize="9" fontFamily="monospace">4.7k</text>
+                  {/* Pull-up resistors (rendered on I2C circuits) */}
+                  {hasI2cBus && (
+                    <g>
+                      <rect x="394" y="96" width="12" height="28" fill="#232730" stroke="#e28c65" strokeWidth="1.4" />
+                      <text x="411" y="114" fill="#e28c65" fontSize="9" fontFamily="monospace">4.7k</text>
+                    </g>
+                  )}
 
                   {/* U1 MCU */}
                   <rect x="240" y="54" width="140" height="190" rx="10" fill="#171b24" stroke="#f39783" strokeWidth="1.8" />
-                  <text x="256" y="78" fill="#f39783" fontSize="11" fontFamily="monospace" fontWeight="700">U1 CONTROLLER</text>
-                  <text x="256" y="96" fill="#fff" fontSize="11" fontFamily="monospace">{bp.mcu}</text>
-                  <text x="256" y="143" fill="#89b8ff" fontSize="10" fontFamily="monospace">SDA → {bp.pins?.SDA || 'GPIO6'}</text>
-                  <text x="256" y="168" fill="#8bffbd" fontSize="10" fontFamily="monospace">SCL → {bp.pins?.SCL || 'GPIO7'}</text>
-                  <text x="256" y="218" fill="#a2a4ad" fontSize="9.5" fontFamily="monospace">USB / UART / EN</text>
+                  <text x="252" y="78" fill="#f39783" fontSize="11" fontFamily="monospace" fontWeight="700">U1 CONTROLLER</text>
+                  <text x="252" y="96" fill="#fff" fontSize="10.5" fontFamily="monospace">{(bp.mcu || 'MCU').slice(0, 17)}</text>
+                  <text x="252" y="143" fill="#89b8ff" fontSize="9.5" fontFamily="monospace">{primarySignal1.slice(0, 18)}</text>
+                  <text x="252" y="168" fill="#8bffbd" fontSize="9.5" fontFamily="monospace">{primarySignal2.slice(0, 18)}</text>
+                  <text x="252" y="218" fill="#a2a4ad" fontSize="9" fontFamily="monospace">{primarySignal3.slice(0, 18)}</text>
 
                   {/* U2 Sensor / Actuator */}
                   <rect x="460" y="64" width="185" height="114" rx="10" fill="#171b24" stroke="#2d9b6d" strokeWidth="1.8" />
-                  <text x="476" y="88" fill="#8bffbd" fontSize="11" fontFamily="monospace" fontWeight="700">U2 PRIMARY STAGE</text>
-                  <text x="476" y="106" fill="#fff" fontSize="10.5" fontFamily="monospace">{bp.bom[1]?.part_number || 'PERIPHERAL'}</text>
-                  <text x="476" y="132" fill="#9ea0a8" fontSize="9.5" fontFamily="monospace">Bus: I2C / SPI Verified</text>
+                  <text x="474" y="88" fill="#8bffbd" fontSize="11" fontFamily="monospace" fontWeight="700">U2 PRIMARY STAGE</text>
+                  <text x="474" y="106" fill="#fff" fontSize="10.5" fontFamily="monospace">{(bp.bom[1]?.part_number || 'PERIPHERAL').slice(0, 19)}</text>
+                  <text x="474" y="132" fill="#9ea0a8" fontSize="9.5" fontFamily="monospace">{hasI2cBus ? 'I2C Bus + Pull-Ups' : 'Digital / PWM / SPI'}</text>
 
-                  {/* U4 Display / Secondary */}
+                  {/* U3 / U4 Display or Secondary */}
                   <rect x="460" y="204" width="185" height="96" rx="10" fill="#171b24" stroke="#89b8ff" strokeWidth="1.6" />
-                  <text x="476" y="228" fill="#89b8ff" fontSize="11" fontFamily="monospace" fontWeight="700">U3 / U4 PERIPHERAL</text>
-                  <text x="476" y="248" fill="#fff" fontSize="10" fontFamily="monospace">{bp.bom[2]?.part_number || 'DISPLAY / IO'}</text>
-                  <text x="476" y="274" fill="#9ea0a8" fontSize="9.5" fontFamily="monospace">100nF Local Decoupling</text>
+                  <text x="474" y="228" fill="#89b8ff" fontSize="11" fontFamily="monospace" fontWeight="700">U3 / U4 PERIPHERAL</text>
+                  <text x="474" y="248" fill="#fff" fontSize="10" fontFamily="monospace">{(bp.bom[2]?.part_number || powerBomItem?.part_number || 'AUX STAGE').slice(0, 19)}</text>
+                  <text x="474" y="274" fill="#9ea0a8" fontSize="9.5" fontFamily="monospace">100nF Local Decoupling</text>
                 </svg>
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', marginTop: '0.85rem' }}>
@@ -1339,14 +1359,14 @@ export function WorkspaceStage({
                     </g>
                   )}
                   {pcbLayers.silk && (
-                    <g fill="#f5f5f0" fontFamily="monospace" fontSize="10">
-                      <rect x="225" y="100" width="76" height="76" rx="6" fill="#121315" stroke="#f5f5f0" strokeWidth="1" />
-                      <text x="237" y="142">U1 MCU</text>
-                      <rect x="405" y="96" width="78" height="62" rx="6" fill="#121315" stroke="#f5f5f0" strokeWidth="1" />
-                      <text x="415" y="131">U2 STAGE</text>
-                      <rect x="112" y="88" width="54" height="44" rx="4" fill="#121315" stroke="#f1cb58" strokeWidth="1" />
-                      <text x="121" y="114">U5 LDO</text>
-                      <text x="215" y="268" fill="#c4edd7">REV 1.0 • AIECO-SLM • {bp.pcb.finish}</text>
+                    <g fill="#f5f5f0" fontFamily="monospace" fontSize="9.5">
+                      <rect x="225" y="100" width="84" height="76" rx="6" fill="#121315" stroke="#f5f5f0" strokeWidth="1" />
+                      <text x="232" y="142">{bp.bom[0]?.ref || 'U1'} {(bp.mcu || 'MCU').slice(0, 8)}</text>
+                      <rect x="400" y="96" width="90" height="62" rx="6" fill="#121315" stroke="#f5f5f0" strokeWidth="1" />
+                      <text x="407" y="131">{bp.bom[1]?.ref || 'U2'} {(bp.bom[1]?.part_number || 'IO').slice(0, 9)}</text>
+                      <rect x="108" y="88" width="66" height="44" rx="4" fill="#121315" stroke="#f1cb58" strokeWidth="1" />
+                      <text x="114" y="114">{powerBomItem?.ref || 'PWR'} {(powerBomItem?.part_number || 'REG').slice(0, 6)}</text>
+                      <text x="200" y="268" fill="#c4edd7">REV 1.0 • {bp.pcb.layers}L • {bp.pcb.finish}</text>
                     </g>
                   )}
                 </svg>

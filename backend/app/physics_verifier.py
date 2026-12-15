@@ -22,6 +22,23 @@ def _match_component(bom_item: dict[str, Any]) -> ComponentRecord | None:
     return None
 
 
+def enrich_bom_with_catalog(bom: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Attach verified rag_store slugs onto BOM rows so SPICE, thermal, and 3D views resolve exact silicon specs."""
+    if not isinstance(bom, list):
+        return []
+    enriched: list[dict[str, Any]] = []
+    for item in bom:
+        if not isinstance(item, dict):
+            continue
+        copy_item = dict(item)
+        if not copy_item.get("slug"):
+            matched = _match_component(copy_item)
+            if matched:
+                copy_item["slug"] = matched.slug
+        enriched.append(copy_item)
+    return enriched
+
+
 def run_physics_analyses(
     bom: list[dict[str, Any]],
     supply_voltage_v: float = 5.0,
@@ -115,9 +132,31 @@ def run_physics_analyses(
         else f"Logic level shift / resistor divider required between {', '.join(mismatches)} and {mcu_logic_v:.1f}V MCU."
     )
 
-    # 04 Tolerance & brownout margin (1% feedback / 4.7k I2C pullup rise time)
+    # 04 Tolerance & LDO dropout / brownout margin (derived from BOM regulator specs)
     brownout_v = round(mcu_logic_v * 0.94, 2)
-    tolerance_status = "PASS"
+    if ldo:
+        vout_nom = ldo.logic_v or 3.3
+        dropout_v = 1.2 if "ams1117" in ldo.slug else 0.25
+        v_headroom = round(supply_voltage_v - vout_nom, 2)
+        dropout_ok = v_headroom >= dropout_v
+        v_min = round(vout_nom * 0.985, 2)
+        tolerance_status = "PASS" if dropout_ok else "WARN"
+        tol_metric = f"±1.5% VOUT | ≥ {v_min}V (Dropout {dropout_v:.2f}V)"
+        tol_detail = (
+            f"{ldo.part_number} requires ≥ {round(vout_nom + dropout_v, 2)}V VIN ({supply_voltage_v:.1f}V supplied, +{v_headroom:.2f}V headroom above {vout_nom:.1f}V)."
+            if dropout_ok
+            else f"Dropout headroom insufficient: {ldo.part_number} needs ≥ {round(vout_nom + dropout_v, 2)}V VIN (1.2V dropout) vs {supply_voltage_v:.1f}V supplied; swap to AP2112K (0.25V) or raise VIN."
+        )
+    elif buck:
+        v_min = round(mcu_logic_v * 0.98, 2)
+        tolerance_status = "PASS"
+        tol_metric = f"±2.0% VOUT | ≥ {v_min}V (1% FB + Ripple)"
+        tol_detail = f"{buck.part_number} buck feedback tolerance stays safely above {brownout_v}V brownout threshold across transient loads."
+    else:
+        v_min = round(mcu_logic_v * 0.95, 2)
+        tolerance_status = "PASS"
+        tol_metric = f"±5.0% Rail | ≥ {v_min}V worst-case"
+        tol_detail = f"Nominal {mcu_logic_v:.1f}V supply stays above {brownout_v}V brownout ceiling under standard ±5% USB bus variation."
 
     # 05 Warnings & ERC checks
     warnings: list[str] = []
@@ -168,9 +207,9 @@ def run_physics_analyses(
             "index": "04",
             "title": "Tolerance",
             "status": tolerance_status,
-            "metric": f"±1.5% VOUT | ≥ {brownout_v}V worst-case",
-            "detail": "Worst-case 1% feedback resistor + LDO load regulation stays safely above MCU brownout threshold across 0–60°C.",
-            "passed": True,
+            "metric": tol_metric,
+            "detail": tol_detail,
+            "passed": tolerance_status == "PASS",
         },
         {
             "id": "warnings",

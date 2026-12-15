@@ -252,8 +252,8 @@ void loop() {
       index: '04',
       title: 'Tolerance',
       status: 'PASS',
-      metric: '±1.5% VOUT | ≥ 3.10V worst-case',
-      detail: 'Worst-case 1% feedback resistor + LDO load regulation stays safely above MCU brownout threshold across 0–60°C.',
+      metric: '±1.5% VOUT | ≥ 3.25V (Dropout 0.25V)',
+      detail: 'AP2112K-3.3TRG1 requires >= 3.55V VIN (5.0V supplied, +1.70V headroom above 3.3V).',
       passed: true,
     },
     {

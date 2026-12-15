@@ -11,8 +11,9 @@ from app.compiler import _parse_gcc_output, _sanitize_platformio_ini, compile_wi
 from app.database import _normalize_db_url, configure_database
 from app.exporters import generate_enclosure_stl, generate_kicad_netlist, generate_spice_netlist
 from app.main import app
-from app.physics_verifier import run_physics_analyses, verify_firmware_static
-from app.rag_store import retrieve_relevant_components
+from app.physics_verifier import enrich_bom_with_catalog, run_physics_analyses, verify_firmware_static
+from app.presets import get_template_blueprint, get_template_gallery
+from app.rag_store import list_components, retrieve_relevant_components
 
 client = TestClient(app)
 
@@ -256,7 +257,7 @@ def test_compiler_endpoint_and_sanitization(monkeypatch: Any) -> None:
 
 def test_firmware_silicon_pin_conflict_rules() -> None:
     esp_res = client.post(
-        "/api/firmware/audit",
+        "/api/firmware/verify",
         json={
             "code": "#include <Arduino.h>\n#define PIN_SIG 14\n#define PIN_BTN 9\n#define PIN_USB_CLASH 18\nvoid setup() { Serial.begin(115200); } void loop() {}",
             "target_board": "ESP32-C3-DevKitM-1",
@@ -264,7 +265,7 @@ def test_firmware_silicon_pin_conflict_rules() -> None:
         },
     )
     assert esp_res.status_code == 200
-    esp_data = esp_res.json()
+    esp_data = esp_res.json()["audit"]
     err_rules = {e["rule"] for e in esp_data["errors"]}
     warn_rules = {w["rule"] for w in esp_data["warnings"]}
     assert "ESP32C3_FLASH_PIN_HAZARD" in err_rules
@@ -273,7 +274,7 @@ def test_firmware_silicon_pin_conflict_rules() -> None:
     assert esp_data["compile_ready"] is False
 
     uno_res = client.post(
-        "/api/firmware/audit",
+        "/api/firmware/verify",
         json={
             "code": "#include <Arduino.h>\nconst int TRIG_PIN = 1;\nvoid setup() { Serial.begin(9600); pinMode(TRIG_PIN, OUTPUT); } void loop() {}",
             "target_board": "uno",
@@ -281,6 +282,47 @@ def test_firmware_silicon_pin_conflict_rules() -> None:
         },
     )
     assert uno_res.status_code == 200
-    uno_warn_rules = {w["rule"] for w in uno_res.json()["warnings"]}
+    uno_warn_rules = {w["rule"] for w in uno_res.json()["audit"]["warnings"]}
     assert "UNO_UART_PIN_CONFLICT" in uno_warn_rules
+
+
+def test_real_datasheets_templates_and_tolerance_headroom() -> None:
+    all_comps = list_components()
+    assert len(all_comps) >= 28
+    for comp in all_comps:
+        url = str(comp.get("datasheet_url", ""))
+        assert url.startswith("https://"), f"Missing verified datasheet_url on {comp['slug']}"
+
+    gallery = get_template_gallery()
+    assert len(gallery) >= 23
+    for item in gallery:
+        bp = get_template_blueprint(item["id"])
+        assert bp["id"] == item["id"]
+        if item["id"] != "co2-monitor":
+            assert "SensirionI2CScd4x" not in bp["firmware_code"], f"Template clone leak in {item['id']}"
+        audit = verify_firmware_static(
+            code=bp["firmware_code"],
+            target_board=bp["board_env"],
+            expected_pins=bp["pins"],
+            bom=bp["bom"],
+        )
+        assert audit["compile_ready"] is True, f"Template {item['id']} failed static audit: {audit['errors']}"
+
+    ams_low_vin = run_physics_analyses(
+        [{"slug": "ams1117-3v3-ldo", "part_number": "AMS1117-3.3"}],
+        supply_voltage_v=3.7,
+    )
+    tol_ams = next(c for c in ams_low_vin if c["id"] == "tolerance")
+    assert tol_ams["status"] == "WARN" and "1.20V" in tol_ams["metric"]
+
+    ap_low_vin = run_physics_analyses(
+        [{"slug": "ap2112k-3v3-ldo", "part_number": "AP2112K-3.3TRG1"}],
+        supply_voltage_v=3.7,
+    )
+    tol_ap = next(c for c in ap_low_vin if c["id"] == "tolerance")
+    assert tol_ap["status"] == "PASS"
+
+    enriched = enrich_bom_with_catalog([{"ref": "U1", "part_number": "BME280", "name": "Weather"}])
+    assert enriched[0]["slug"] == "bme280-env-sensor"
+
 

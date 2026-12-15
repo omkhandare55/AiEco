@@ -194,6 +194,7 @@ void loop() {
         ],
         related_slugs=["scd41-co2-sensor", "sht40-temp-humidity", "ssd1306-oled-128x64", "ap2112k-3v3-ldo"],
         keywords=["esp32", "esp32-c3", "wifi", "ble", "risc-v", "monitor", "co2", "iot", "mcu"],
+        datasheet_url="https://www.espressif.com/documentation/esp32-c3_datasheet_en.pdf",
     ),
     ComponentRecord(
         slug="scd41-co2-sensor",
@@ -326,6 +327,7 @@ void loop() {
         ],
         related_slugs=["sht40-temp-humidity", "ssd1306-oled-128x64", "esp32-c3-supermini"],
         keywords=["scd41", "co2", "carbon dioxide", "air quality", "sensirion", "i2c", "0x62"],
+        datasheet_url="https://sensirion.com/products/catalog/SCD41/",
     ),
     ComponentRecord(
         slug="sht40-temp-humidity",
@@ -402,6 +404,7 @@ void loop() {
         ],
         related_slugs=["scd41-co2-sensor", "esp32-c3-supermini", "ssd1306-oled-128x64"],
         keywords=["sht40", "temperature", "humidity", "sensirion", "i2c", "0x44"],
+        datasheet_url="https://sensirion.com/products/catalog/SHT40/",
     ),
     ComponentRecord(
         slug="ssd1306-oled-128x64",
@@ -481,6 +484,7 @@ void loop() {}""",
         ],
         related_slugs=["esp32-c3-supermini", "scd41-co2-sensor", "sht40-temp-humidity"],
         keywords=["oled", "ssd1306", "display", "screen", "128x64", "0x3c"],
+        datasheet_url="https://cdn-shop.adafruit.com/datasheets/UG-2864HSWEG01.pdf",
     ),
     ComponentRecord(
         slug="rp2040-pico",
@@ -549,6 +553,7 @@ void loop() { delay(500); }""",
         ],
         related_slugs=["tps55289-buck-boost", "ina228-power-monitor", "ec11-rotary-encoder"],
         keywords=["rp2040", "pico", "bench supply", "usb-c", "macro pad", "keyboard", "pio"],
+        datasheet_url="https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf",
     ),
     ComponentRecord(
         slug="tps55289-buck-boost",
@@ -618,6 +623,7 @@ void setOutputVoltageMv(uint16_t mv) {
         ],
         related_slugs=["rp2040-pico", "ina228-power-monitor", "si2301cds-pfet"],
         keywords=["tps55289", "buck-boost", "bench supply", "power supply", "usb-pd", "dc-dc"],
+        datasheet_url="https://www.ti.com/product/TPS55289",
     ),
     ComponentRecord(
         slug="ina228-power-monitor",
@@ -672,6 +678,7 @@ void setup() {
         faqs=[{"q": "Why INA228 instead of INA219?", "a": "20-bit resolution captures uA sleep current and multi-amp peaks without changing ranges."}],
         related_slugs=["tps55289-buck-boost", "rp2040-pico"],
         keywords=["ina228", "current", "voltage", "power monitor", "bench supply", "bms"],
+        datasheet_url="https://www.ti.com/product/INA228",
     ),
     ComponentRecord(
         slug="stm32f405rgt6",
@@ -733,6 +740,7 @@ void loop() {}""",
         faqs=[{"q": "Why STM32F405 for 5-inch FPV quads?", "a": "Native Betaflight/ArduPilot target support, hardware FPU for 8 kHz gyro PID, and abundant DMA channels for bidirectional DShot."}],
         related_slugs=["icm42688p-imu", "drv8316c-foc-driver", "ap2112k-3v3-ldo"],
         keywords=["stm32f405", "drone", "quad", "fpv", "flight controller", "betaflight", "imu"],
+        datasheet_url="https://www.st.com/en/microcontrollers-microprocessors/stm32f405rg.html",
     ),
     ComponentRecord(
         slug="icm42688p-imu",
@@ -784,6 +792,7 @@ void setup() {
         faqs=[{"q": "Should CS be pulled up?", "a": "Yes, a 10 kOhm pull-up to VDDIO prevents floating bus glitches during MCU reset."}],
         related_slugs=["stm32f405rgt6", "ap2112k-3v3-ldo"],
         keywords=["icm42688", "imu", "gyro", "accelerometer", "drone", "fpv", "robotics"],
+        datasheet_url="https://product.tdk.com/en/search/sensor/mortion-inertial/imu/info?part_no=ICM-42688-P",
     ),
     ComponentRecord(
         slug="drv8316c-foc-driver",
@@ -842,6 +851,7 @@ void setup() {
         faqs=[{"q": "Does DRV8316C need external MOSFETs?", "a": "No, all six power MOSFETs and current sense shunts are integrated on-die."}],
         related_slugs=["stm32g431cb", "as5048a-encoder"],
         keywords=["drv8316", "foc", "bldc", "servo", "motor", "robot joint", "actuator"],
+        datasheet_url="https://www.ti.com/product/DRV8316C",
     ),
     ComponentRecord(
         slug="stm32g431cb",
@@ -880,6 +890,7 @@ void setup() {
         faqs=[{"q": "Why STM32G431 over F103 for robotics?", "a": "170 MHz clock, 12-bit interleaved 4 MSPS ADCs, CORDIC sin/cos, and built-in CAN-FD."}],
         related_slugs=["drv8316c-foc-driver", "as5048a-encoder", "tja1051t-can"],
         keywords=["stm32g431", "foc", "can", "robot", "servo", "motor"],
+        datasheet_url="https://www.st.com/en/microcontrollers-microprocessors/stm32g431cb.html",
     ),
     ComponentRecord(
         slug="ap2112k-3v3-ldo",
@@ -926,6 +937,7 @@ void setup() {
         faqs=[{"q": "Can AP2112K-3.3 handle ESP32-C3 Wi-Fi bursts?", "a": "Yes (600 mA rating exceeds 335 mA TX peak), provided 10 uF+ output capacitance prevents droop."}],
         related_slugs=["esp32-c3-supermini", "scd41-co2-sensor", "bq25895-charger"],
         keywords=["ldo", "3.3v", "ap2112k", "regulator", "power"],
+        datasheet_url="https://www.diodes.com/assets/Datasheets/AP2112.pdf",
     ),
     ComponentRecord(
         slug="bq25895-charger",
@@ -972,6 +984,7 @@ void setup() {
         faqs=[{"q": "Does BQ25895 isolate the battery while powering the system?", "a": "Yes, NVDC power-path passes VSYS directly from VBUS while independently charging BAT."}],
         related_slugs=["esp32-c3-supermini", "ap2112k-3v3-ldo", "si2301cds-pfet"],
         keywords=["bq25895", "charger", "li-ion", "lipo", "battery", "usb-c"],
+        datasheet_url="https://www.ti.com/product/BQ25895",
     ),
     ComponentRecord(
         slug="ili9341-tft-spi",
@@ -1013,6 +1026,7 @@ void loop() {}""", "Raspberry Pi Pico": """#include <TFT_eSPI.h>""", "Arduino Un
         faqs=[{"q": "Which MCU pairs best with ILI9341 for gaming?", "a": "ESP32-S3 with octal PSRAM and DMA SPI hits 60 FPS easily."}],
         related_slugs=["esp32-c3-supermini", "ws2812b-neopixel"],
         keywords=["ili9341", "tft", "display", "console", "game", "esp32-s3", "spi"],
+        datasheet_url="https://cdn-shop.adafruit.com/datasheets/ILI9341.pdf",
     ),
     ComponentRecord(
         slug="w5500-ethernet",
@@ -1051,6 +1065,7 @@ void loop() {}""", "Raspberry Pi Pico": """#include <TFT_eSPI.h>""", "Arduino Un
         faqs=[{"q": "Why hardware W5500 over software lwIP?", "a": "Deterministic sub-millisecond socket handling with minimal MCU RAM overhead."}],
         related_slugs=["tja1051t-can", "ap2112k-3v3-ldo"],
         keywords=["w5500", "ethernet", "gateway", "din-rail", "industrial", "modbus", "tcp"],
+        datasheet_url="https://docs.wiznet.io/Product/iC/W5500/datasheet",
     ),
     ComponentRecord(
         slug="tja1051t-can",
@@ -1091,6 +1106,7 @@ void loop() {}""", "Raspberry Pi Pico": """#include <TFT_eSPI.h>""", "Arduino Un
         faqs=[{"q": "Does TJA1051T/3 need both 5V and 3.3V?", "a": "Yes: 5V drives differential CANH/CANL levels while VIO=3.3V keeps RXD safe for 3.3V MCUs."}],
         related_slugs=["stm32g431cb", "w5500-ethernet"],
         keywords=["can", "can fd", "tja1051", "automotive", "fleet", "gateway", "robotics"],
+        datasheet_url="https://www.nxp.com/docs/en/data-sheet/TJA1051.pdf",
     ),
     ComponentRecord(
         slug="as5048a-encoder",
@@ -1129,6 +1145,7 @@ void loop() {}""", "Raspberry Pi Pico": """#include <TFT_eSPI.h>""", "Arduino Un
         faqs=[{"q": "3.3V vs 5V wiring?", "a": "At 3.3V supply, tie both VDD5V and VDD3V together directly to 3.3V."}],
         related_slugs=["drv8316c-foc-driver", "stm32g431cb"],
         keywords=["as5048a", "encoder", "magnetic", "foc", "robotics", "servo"],
+        datasheet_url="https://www.infineon.com/dgdl/Infineon-AS5048A_AS5048B-DataSheet-v01_11-English.pdf?fileId=8ac78c8c887440b801887ab425b03cd8",
     ),
     ComponentRecord(
         slug="ws2812b-neopixel",
@@ -1167,6 +1184,7 @@ void loop() {}""", "Raspberry Pi Pico": """#include <TFT_eSPI.h>""", "Arduino Un
         faqs=[{"q": "Can ESP32 drive WS2812B without a shifter?", "a": "Marginally at short wire lengths if VDD <= 4.7V, but a 74AHCT1G125 buffer guarantees VIH > 0.7*VDD compliance."}],
         related_slugs=["esp32-c3-supermini", "si2301cds-pfet"],
         keywords=["ws2812b", "neopixel", "led", "rgb", "strip", "lighting"],
+        datasheet_url="https://cdn-shop.adafruit.com/datasheets/WS2812B.pdf",
     ),
     ComponentRecord(
         slug="si2301cds-pfet",
@@ -1206,6 +1224,7 @@ void loop() {}""", "Raspberry Pi Pico": """#include <TFT_eSPI.h>""", "Arduino Un
         faqs=[{"q": "What does Q5 run at under 1.2A load?", "a": "P = 1.2^2 * 0.13 = 0.187W -> ΔT ≈ 31°C -> ~57°C junction at 25°C ambient (well below 150°C max!)."}],
         related_slugs=["bq25895-charger", "ap2112k-3v3-ldo"],
         keywords=["mosfet", "si2301", "pfet", "q5", "power switch", "reverse polarity"],
+        datasheet_url="https://www.vishay.com/ppg?68741",
     ),
     ComponentRecord(
         slug="ec11-rotary-encoder",
@@ -1244,6 +1263,7 @@ void loop() {}""", "Raspberry Pi Pico": """#include <TFT_eSPI.h>""", "Arduino Un
         faqs=[{"q": "Hardware debounce or software?", "a": "10 kOhm + 10 nF RC (tau = 0.1 ms) + state-table decoder eliminates both false counts and CPU overhead."}],
         related_slugs=["rp2040-pico", "ssd1306-oled-128x64"],
         keywords=["ec11", "rotary encoder", "knob", "macro pad", "bench supply", "input"],
+        datasheet_url="https://tech.alpsalpine.com/e/products/detail/EC11M1575403/",
     ),
     ComponentRecord(
         slug="atmega328p-uno",
@@ -1394,7 +1414,7 @@ void loop() {}""", "Raspberry Pi Pico": """#include <TFT_eSPI.h>""", "Arduino Un
         faqs=[{"q": "MPU-6050 vs ICM-42688-P?", "a": "MPU-6050 is easy/cheap for I2C balancing robots; ICM-42688-P supports 24 MHz SPI and lower gyro noise for FPV racing."}],
         related_slugs=["esp32-c3-supermini", "atmega328p-uno", "icm42688p-imu"],
         keywords=["mpu6050", "mpu-6050", "gy-521", "gyro", "accelerometer", "imu", "0x68"],
-        datasheet_url="https://product.tdk.com/en/search/sensor/mortion-inertial/imu/mpu-6050",
+        datasheet_url="https://product.tdk.com/en/search/sensor/mortion-inertial/imu/info?part_no=MPU-6050",
     ),
     ComponentRecord(
         slug="ads1115-adc",
@@ -1532,6 +1552,7 @@ void loop() {}""", "Raspberry Pi Pico": """#include <TFT_eSPI.h>""", "Arduino Un
         faqs=[{"q": "Why does AMS1117 fail on 1S Li-Ion?", "a": "Because 3.3V + 1.2V dropout = 4.5V minimum VIN."}],
         related_slugs=["ap2112k-3v3-ldo", "lm2596-buck", "esp32-c3-supermini"],
         keywords=["ams1117", "ldo", "3.3v", "sot-223", "regulator"],
+        datasheet_url="https://www.digikey.com/htmldatasheets/production/1435213/0/0/1/ams1117.pdf",
     ),
     ComponentRecord(
         slug="ne555-timer",
@@ -1622,6 +1643,7 @@ void loop() {}""", "Raspberry Pi Pico": """#include <TFT_eSPI.h>""", "Arduino Un
         faqs=[{"q": "Why does Physics Analysis warn when pairing HC-SR04 with ESP32?", "a": "Because classic HC-SR04 ECHO is 5V logic; AiEco flags 5V-to-3.3V logic mismatches automatically."}],
         related_slugs=["atmega328p-uno", "esp32-c3-supermini", "ads1115-adc"],
         keywords=["hc-sr04", "ultrasonic", "distance", "sonar", "ranging", "5v"],
+        datasheet_url="https://cdn.sparkfun.com/datasheets/Sensors/Proximity/HCSR04.pdf",
     ),
 ]
 

@@ -165,8 +165,8 @@ export function HomePage({
         {/* Credibility Strip — Honest Engineering Capabilities */}
         <div className="hero-credibility">
           <div className="hero-credibility-proof">
-            <strong>27+ Parts</strong>
-            <span>verified datasheet specs + custom PDF ingestion &amp; Neon DB</span>
+            <strong>28 Verified Parts</strong>
+            <span>datasheet specs + PDF RAG ingestion &amp; Neon DB</span>
           </div>
           <div>
             <span className="hero-credibility-rail-label">SUPPORTED EMBEDDED ECOSYSTEMS</span>
@@ -182,7 +182,7 @@ export function HomePage({
         </div>
       </section>
 
-      {/* ================= 20-DEVICE TEMPLATE CAROUSEL ================= */}
+      {/* ================= 23-DEVICE TEMPLATE CAROUSEL ================= */}
       <section className="maker-templates">
         <div className="section-header-row">
           <div>
@@ -235,7 +235,7 @@ export function HomePage({
         </div>
       </section>
 
-      {/* ================= UNIFIED 6-TAB LIVE WORKSPACE ================= */}
+      {/* ================= UNIFIED 7-TAB LIVE WORKSPACE ================= */}
       <WorkspaceStage
         build={build}
         activeTab={activeTab}

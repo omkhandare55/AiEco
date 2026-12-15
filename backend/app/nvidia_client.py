@@ -519,7 +519,7 @@ OUTPUT SCHEMA (return single valid JSON object only):
   "mcu": "Primary MCU part number",
   "board_env": "platformio board id (e.g. esp32-c3-devkitm-1, pico, uno, genericSTM32F405RG)",
   "bom": [
-    {{"ref": "U1", "part_number": "...", "name": "...", "qty": 1, "package": "..."}}
+    {{"ref": "U1", "slug": "matching catalog slug if known", "part_number": "...", "name": "...", "qty": 1, "package": "..."}}
   ],
   "pins": {{"SDA": "...", "SCL": "...", "STATUS_LED": "..."}},
   "nets": [
