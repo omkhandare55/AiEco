@@ -58,6 +58,13 @@ def test_health_and_catalog() -> None:
     supply_card = next(c for c in hcsr_analyses if c["id"] == "supply")
     assert supply_card["status"] == "WARN"
 
+    sonic_tpl = client.get("/api/templates/ultrasonic-ranger")
+    assert sonic_tpl.status_code == 200
+    assert sonic_tpl.json()["firmware_audit"]["compile_ready"] is True
+    bme_tpl = client.get("/api/templates/bme280-weather")
+    assert bme_tpl.status_code == 200
+    assert next(c for c in bme_tpl.json()["analyses"] if c["id"] == "supply")["status"] == "PASS"
+
 
 def test_chat_refuses_cleanly_without_key(monkeypatch: Any) -> None:
     from app.nvidia_client import (

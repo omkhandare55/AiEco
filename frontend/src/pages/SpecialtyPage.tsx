@@ -7,7 +7,7 @@ import { LedMatrixFooterCta } from '../components/LedMatrixFooterCta';
 import { GenerateBuildResponse, NvidiaModelOption, WorkspaceTabId } from '../types/hardware';
 
 interface SpecialtyPageProps {
-  mode: 'electronics' | 'mechanical' | 'build' | 'simulate' | 'circuit-design' | 'perfboard-layout';
+  mode: 'electronics' | 'mechanical' | 'build' | 'simulate' | 'circuit-design' | 'perfboard-layout' | 'chat';
   build: GenerateBuildResponse;
   activeTab: WorkspaceTabId;
   onTabChange: (tab: WorkspaceTabId) => void;
@@ -64,6 +64,13 @@ const MODE_META: Record<
     subtitle: 'Click copper strip holes below to toggle track cuts and jumper nodes, or open the interactive workspace stage.',
     defaultTab: 'pcb',
     tone: '#c4edd7',
+  },
+  chat: {
+    label: 'AI HARDWARE COPILOT',
+    title: 'Ask circuit, pinout & firmware questions against real datasheets.',
+    subtitle: 'Multi-turn engineering Q&A powered directly by live NVIDIA NIM models, uploaded PDFs, and your active schematic BOM.',
+    defaultTab: 'chat',
+    tone: '#dce8fe',
   },
 };
 

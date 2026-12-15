@@ -38,53 +38,85 @@ def run_physics_analyses(
     total_typ_ma = sum(c.current_typ_ma for c in matched) or 185.0
     total_peak_ma = sum(c.current_peak_ma for c in matched if c.category != "power") or 540.0
 
-    # Check if an LDO or MOSFET is in BOM for realistic thermal computation
-    ldo = next((c for c in matched if "ldo" in c.slug or "ap2112" in c.slug), None)
+    # Check if an LDO, buck, or MOSFET is in BOM for realistic thermal & current computation
+    ldo = next((c for c in matched if "ldo" in c.slug or "ap2112" in c.slug or "ams1117" in c.slug), None)
+    buck = next((c for c in matched if "tps55289" in c.slug or "lm2596" in c.slug), None)
     pfet = next((c for c in matched if "mosfet" in c.slug or "si2301" in c.slug), None)
+    driver = next((c for c in matched if c.category == "actuators-motors"), None)
 
-    # 01 Heat analysis
+    # 01 Heat analysis (strictly derived from matched datasheet R_thetaJA & BOM current)
     if ldo:
-        # Power dissipated across 5V -> 3.3V LDO on continuous load
-        v_drop = max(0.3, supply_voltage_v - 3.3)
-        cont_a = max(0.08, total_typ_ma / 1000.0)
+        v_drop = max(0.3, supply_voltage_v - ldo.supply_v if ldo.supply_v < 5.0 else supply_voltage_v - 3.3)
+        cont_a = max(0.05, total_typ_ma / 1000.0)
         p_diss_w = round(v_drop * cont_a, 3)
         t_j = round(ambient_c + p_diss_w * ldo.theta_ja_c_per_w, 1)
         limit_c = ldo.max_junction_c
-        target_label = f"{ldo.part_number} (U_REG)"
+        target_label = f"{ldo.part_number} (LDO)"
+    elif buck:
+        cont_a = max(0.2, total_typ_ma / 1000.0)
+        # ~90% switching efficiency estimate: P_loss ≈ P_out * (1/0.9 - 1)
+        p_out = supply_voltage_v * cont_a
+        p_diss_w = round(max(0.08, p_out * 0.11), 3)
+        t_j = round(ambient_c + p_diss_w * buck.theta_ja_c_per_w, 1)
+        limit_c = buck.max_junction_c
+        target_label = f"{buck.part_number} (Buck)"
     elif pfet:
-        cont_a = max(0.6, min(1.5, total_typ_ma / 1000.0))
+        cont_a = max(0.4, min(1.5, total_typ_ma / 1000.0))
         p_diss_w = round((cont_a ** 2) * 0.130, 3)
         t_j = round(ambient_c + p_diss_w * pfet.theta_ja_c_per_w, 1)
         limit_c = pfet.max_junction_c
         target_label = f"{pfet.part_number} (Q5)"
+    elif driver or matched:
+        hot_ic = driver or matched[0]
+        cont_a = max(0.04, total_typ_ma / 1000.0)
+        p_diss_w = round(max(0.05, cont_a * hot_ic.supply_v), 3)
+        t_j = round(ambient_c + p_diss_w * hot_ic.theta_ja_c_per_w, 1)
+        limit_c = hot_ic.max_junction_c
+        target_label = f"{hot_ic.part_number}"
     else:
-        p_diss_w = round(0.172, 3)
-        t_j = round(ambient_c + 32.1, 1)
+        cont_a = total_typ_ma / 1000.0
+        p_diss_w = round(cont_a * 1.7, 3)
+        t_j = round(ambient_c + p_diss_w * 90.0, 1)
         limit_c = 125.0
-        target_label = "Regulator Stage (U2)"
+        target_label = "Estimated Stage"
 
     heat_pass = t_j < (limit_c - 15.0)
     heat_status = "PASS" if heat_pass else ("WARN" if t_j < limit_c else "FAIL")
 
     # 02 Current budget analysis
-    reg_rating_ma = 600.0 if ldo else (8000.0 if any("tps55289" in c.slug for c in matched) else 1000.0)
+    if buck:
+        reg_rating_ma = buck.current_peak_ma
+    elif ldo:
+        reg_rating_ma = ldo.current_peak_ma
+    else:
+        reg_rating_ma = 1000.0
     peak_ratio = total_peak_ma / reg_rating_ma
     curr_status = "PASS" if peak_ratio <= 0.9 else ("WARN" if peak_ratio <= 1.05 else "FAIL")
 
-    # 03 Supply & Logic level compatibility
-    mismatches = [
-        c.part_number for c in matched
-        if c.logic_v > logic_voltage_v + 0.5 and c.category != "power"
-    ]
+    # 03 Supply & Bidirectional Logic-Level Compatibility (detects both 5V->3.3V and 3.3V->5V MCU!)
+    has_5v_mcu = any(c.slug == "atmega328p-uno" for c in matched)
+    mcu_logic_v = 5.0 if has_5v_mcu else logic_voltage_v
+    if has_5v_mcu:
+        mismatches = [
+            f"{c.part_number} (3.3V max)"
+            for c in matched
+            if c.logic_v <= 3.6 and c.category != "power" and "3.6" in c.voltage_range
+        ]
+    else:
+        mismatches = [
+            f"{c.part_number} ({c.logic_v:.1f}V)"
+            for c in matched
+            if c.logic_v > mcu_logic_v + 0.5 and c.category != "power"
+        ]
     supply_status = "PASS" if not mismatches else "WARN"
     supply_detail = (
-        f"All digital peripherals share verified {logic_voltage_v:.1f}V CMOS domain with zero level conflicts."
+        f"All digital peripherals share verified {mcu_logic_v:.1f}V CMOS domain with zero level conflicts."
         if not mismatches
-        else f"Logic level shift recommended for 5V parts ({', '.join(mismatches)}) against {logic_voltage_v:.1f}V MCU."
+        else f"Logic level shift / resistor divider required between {', '.join(mismatches)} and {mcu_logic_v:.1f}V MCU."
     )
 
     # 04 Tolerance & brownout margin (1% feedback / 4.7k I2C pullup rise time)
-    brownout_v = round(3.3 * 0.94, 2)
+    brownout_v = round(mcu_logic_v * 0.94, 2)
     tolerance_status = "PASS"
 
     # 05 Warnings & ERC checks
@@ -93,7 +125,11 @@ def run_physics_analyses(
     if has_i2c:
         warnings.append("Verify 4.7 kOhm pull-up resistors are populated once per I2C bus segment to 3.3V.")
     if any("scd41" in c.slug for c in matched):
-        warnings.append("Keep SCD41 >= 15 mm from AP2112K/ESP32 RF shield or apply firmware thermal offset.")
+        warnings.append("Keep SCD41 >= 15 mm from LDO/ESP32 RF shield or apply firmware thermal offset.")
+    if any("hc-sr04" in c.slug for c in matched) and mcu_logic_v <= 3.6:
+        warnings.append("Insert 1 kOhm / 2 kOhm resistor divider on HC-SR04 5V ECHO output before 3.3V GPIO.")
+    if any("ams1117" in c.slug for c in matched):
+        warnings.append("Remember AMS1117 SOT-223 thermal tab is VOUT (3.3V), NOT GND, and needs >= 4.6V VIN.")
     if any("bq25895" in c.slug for c in matched) or supply_voltage_v == 5.0:
         warnings.append("Populate separate 5.1 kOhm CC1 and CC2 resistors on USB-C receptacle for C-to-C power negotiation.")
 
@@ -106,7 +142,7 @@ def run_physics_analyses(
             "title": "Heat",
             "status": heat_status,
             "metric": f"{target_label} {t_j}°C vs {limit_c:.0f}°C max",
-            "detail": f"Steady-state dissipation {p_diss_w}W at {ambient_c:.0f}°C ambient leaves {round(limit_c - t_j, 1)}°C thermal headroom.",
+            "detail": f"Estimated dissipation {p_diss_w}W at {ambient_c:.0f}°C ambient leaves {round(limit_c - t_j, 1)}°C thermal headroom.",
             "passed": heat_pass,
         },
         {
@@ -123,7 +159,7 @@ def run_physics_analyses(
             "index": "03",
             "title": "Supply",
             "status": supply_status,
-            "metric": f"{supply_voltage_v:.1f}V VBUS -> {logic_voltage_v:.1f}V Core Rail",
+            "metric": f"{supply_voltage_v:.1f}V VBUS -> {mcu_logic_v:.1f}V Logic Rail",
             "detail": supply_detail,
             "passed": supply_status == "PASS",
         },

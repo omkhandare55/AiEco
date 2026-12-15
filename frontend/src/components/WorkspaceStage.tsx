@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Activity,
   Box,
@@ -8,6 +9,7 @@ import {
   Cpu,
   Download,
   FileSpreadsheet,
+  FileText,
   Layers,
   MessageSquare,
   Play,
@@ -17,6 +19,7 @@ import {
   ShieldCheck,
   Sparkles,
   Terminal,
+  Trash2,
   Usb,
   Wrench,
 } from 'lucide-react';
@@ -39,6 +42,7 @@ import {
   PhysicsAnalysisCard,
   WorkspaceTabId,
 } from '../types/hardware';
+import { ChatMarkdown } from './ChatMarkdown';
 import { Component3DSimulator } from './Component3DSimulator';
 
 interface WebSerialPortLike {
@@ -156,6 +160,7 @@ export function WorkspaceStage({
   // Schematic / PCB / Enclosure interactive controls
   const [selectedNetIdx, setSelectedNetIdx] = useState(0);
   const [pcbLayers, setPcbLayers] = useState({ top: true, bottom: true, silk: true });
+  const [checkedSafety, setCheckedSafety] = useState<Set<string>>(() => new Set());
   const [wallMm, setWallMm] = useState(bp.enclosure?.wall_mm || 2.0);
   const [printerProfile, setPrinterProfile] = useState(PRINTER_PROFILES[0]);
 
@@ -362,9 +367,59 @@ export function WorkspaceStage({
       setSaveToast(`Saved "${saved.title}"`);
       window.setTimeout(() => setSaveToast(null), 2600);
     } catch {
-      setSaveToast('Start backend DB (port 8000) to save');
+      setSaveToast('Backend DB unavailable — check server/CORS');
       window.setTimeout(() => setSaveToast(null), 2800);
     }
+  };
+
+  const handleToggleSafety = (label: string) => {
+    setCheckedSafety((prev) => {
+      const next = new Set(prev);
+      if (next.has(label)) next.delete(label);
+      else next.add(label);
+      return next;
+    });
+  };
+
+  const handleExportLabReport = () => {
+    const bomLines = bp.bom
+      .map((item) => `| ${item.ref} | ${item.part_number} | ${item.name} | ${item.qty} | ${item.package} |`)
+      .join('\n');
+    const pinLines = Object.entries(bp.pins || {})
+      .map(([k, v]) => `- **${k}**: \`${v}\``)
+      .join('\n');
+    const analysisLines = computedAnalyses
+      .map((c) => `- **${c.index} ${c.title} [${c.status}]**: ${c.metric} — ${c.detail}`)
+      .join('\n');
+    const ragLines = (build.rag_context || []).map((r) => `- ${r.replace(/\n/g, ' ')}`).join('\n');
+
+    const reportMd = [
+      `# AiEco Engineering Lab Report: ${bp.title}`,
+      ``,
+      `- **Target MCU:** ${bp.mcu} (\`${bp.board_env}\`)`,
+      `- **Design Prompt:** ${bp.prompt}`,
+      `- **Verification Scope:** Automated datasheet RAG + static firmware/pin audit + first-order DC/thermal checks (verify final wiring & transient margins on physical bench/KiCad/SPICE).`,
+      ``,
+      `## 1. Bill of Materials`,
+      `| Ref | Part Number | Description | Qty | Package |`,
+      `| :--- | :--- | :--- | :--- | :--- |`,
+      bomLines,
+      ``,
+      `## 2. Pin Mapping`,
+      pinLines || '_No pins listed._',
+      ``,
+      `## 3. First-Order Electrical & Thermal Checks (${ambientC}°C Ambient)`,
+      analysisLines,
+      ``,
+      `## 4. Grounded Datasheet References`,
+      ragLines || '_None attached._',
+      ``,
+      `## 5. Firmware Audit (${auditState.score}/100)`,
+      `\`\`\`cpp\n${editedCode}\n\`\`\``,
+      ``,
+    ].join('\n');
+
+    handleDownloadFile(`${bp.id || 'aieco'}-lab-report.md`, reportMd);
   };
 
   const handleWebSerialDisconnect = async () => {
@@ -540,6 +595,15 @@ export function WorkspaceStage({
           >
             {build.slm_meta?.live_inference ? 'NVIDIA NIM LIVE' : 'GROUNDED PRESET'} • {bp.mcu}
           </span>
+          <button
+            type="button"
+            className="btn-secondary-pill"
+            style={{ minHeight: 38, padding: '0.4rem 0.9rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+            onClick={handleExportLabReport}
+            title="Download Markdown Student Lab / Viva Report"
+          >
+            <FileText size={14} /> Lab Report (.md)
+          </button>
           <button
             type="button"
             className="btn-secondary-pill"
@@ -1174,6 +1238,34 @@ export function WorkspaceStage({
                   >
                     <Download size={13} /> KiCad (.net)
                   </button>
+                </div>
+
+                {/* Pre-Power Student Breadboard Safety Checklist */}
+                <div style={{ marginTop: '0.95rem', background: '#15171c', borderRadius: 12, padding: '0.8rem 0.9rem', border: '1px solid #272b36' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem' }}>
+                    <span className="mono" style={{ fontSize: '0.66rem', color: '#8bffbd', fontWeight: 700 }}>
+                      PRE-POWER STUDENT WIRING CHECKLIST
+                    </span>
+                    <Link to="/calculators" className="mono" style={{ fontSize: '0.62rem', color: '#89b8ff' }}>
+                      Lab Calculators →
+                    </Link>
+                  </div>
+                  <div style={{ display: 'grid', gap: '0.35rem', fontSize: '0.74rem', color: '#d7dae2' }}>
+                    {[
+                      'Verify VCC/3V3 is NOT shorted to GND with multimeter continuity mode.',
+                      ...(ercCard?.items?.slice(0, 2) || ['Double-check common GND wire between MCU and every sensor/module.']),
+                    ].map((item) => (
+                      <label key={item} style={{ display: 'flex', alignItems: 'flex-start', gap: 7, cursor: 'pointer', opacity: checkedSafety.has(item) ? 0.6 : 1 }}>
+                        <input
+                          type="checkbox"
+                          checked={checkedSafety.has(item)}
+                          onChange={() => handleToggleSafety(item)}
+                          style={{ marginTop: 2 }}
+                        />
+                        <span style={{ textDecoration: checkedSafety.has(item) ? 'line-through' : 'none' }}>{item}</span>
+                      </label>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
@@ -2036,8 +2128,57 @@ export function WorkspaceStage({
                     <h4>{card.title}</h4>
                     <div className="ledger-metric">{card.metric}</div>
                     <p className="ledger-detail" style={{ margin: 0 }}>{card.detail}</p>
+                    {card.status !== 'PASS' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onTabChange('chat');
+                          handleSendChat(
+                            `Explain this ${card.title} (${card.status}) finding for my ${bp.mcu} circuit and tell me the exact fix (resistors, wiring, or regulator change): ${card.metric} — ${card.detail}`,
+                          );
+                        }}
+                        style={{
+                          marginTop: '0.65rem',
+                          border: '1px solid rgba(11,95,255,0.35)',
+                          background: '#eef4ff',
+                          color: '#0b5fff',
+                          borderRadius: 8,
+                          padding: '0.32rem 0.65rem',
+                          fontSize: '0.72rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                        }}
+                      >
+                        <MessageSquare size={12} /> Explain &amp; Fix with AI
+                      </button>
+                    )}
                   </div>
                 ))}
+              </div>
+
+              <div style={{ marginTop: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.6rem' }}>
+                <span className="mono" style={{ fontSize: '0.68rem', color: '#5b5b55' }}>
+                  Need resistor divider, LED, or LDO thermal equations?
+                </span>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <Link to="/calculators" className="btn-secondary-pill" style={{ minHeight: 34, padding: '0.35rem 0.85rem', fontSize: '0.74rem' }}>
+                    Open EE Lab Calculators →
+                  </Link>
+                  <button
+                    type="button"
+                    className="btn-primary-pill"
+                    style={{ minHeight: 34, padding: '0.35rem 0.85rem', fontSize: '0.74rem', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                    onClick={() => {
+                      onTabChange('chat');
+                      handleSendChat(`Walk me through the heat, current budget, and pin wiring safety of my ${bp.title} (${bp.mcu}) step by step.`);
+                    }}
+                  >
+                    <MessageSquare size={13} /> Explain Design in AI Chat
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -2077,6 +2218,26 @@ export function WorkspaceStage({
                     <input type="checkbox" checked={chatUseRag} onChange={(e) => setChatUseRag(e.target.checked)} />
                     <span>Ground on BOM + PDF RAG</span>
                   </label>
+                  {chatMessages.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => { setChatMessages([]); setChatError(null); }}
+                      style={{
+                        border: '1px solid #353946',
+                        background: '#191c24',
+                        color: '#d4d7e0',
+                        borderRadius: 8,
+                        padding: '0.35rem 0.6rem',
+                        fontSize: '0.72rem',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <Trash2 size={12} /> Clear
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -2149,25 +2310,36 @@ export function WorkspaceStage({
                       key={idx}
                       style={{
                         alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                        maxWidth: '88%',
+                        maxWidth: '90%',
                         background: msg.role === 'user' ? '#0b5fff' : '#151821',
                         border: msg.role === 'user' ? 'none' : '1px solid #293040',
                         borderRadius: 12,
                         padding: '0.75rem 0.95rem',
                         fontSize: '0.84rem',
                         lineHeight: 1.55,
-                        whiteSpace: 'pre-wrap',
                         color: '#fff',
                       }}
                     >
                       {msg.role === 'assistant' && (
-                        <div className="mono" style={{ fontSize: '0.64rem', color: '#8bffbd', marginBottom: 5 }}>
+                        <div className="mono" style={{ fontSize: '0.64rem', color: '#8bffbd', marginBottom: 6 }}>
                           {msg.model || selectedModel}
                           {msg.total_tokens ? ` • ${msg.total_tokens} tokens` : ''}
                           {msg.rag_context?.length ? ` • ${msg.rag_context.length} RAG citations` : ''}
                         </div>
                       )}
-                      {msg.content}
+                      {msg.role === 'assistant' ? (
+                        <ChatMarkdown
+                          text={msg.content}
+                          onApplyCode={(code) => {
+                            setEditedCode(code);
+                            setCodeTab('main.cpp');
+                            onTabChange('firmware');
+                            setVerifyMsg('Loaded C++ snippet from AI Chat into Firmware editor — click Verify Pins to audit.');
+                          }}
+                        />
+                      ) : (
+                        <div style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</div>
+                      )}
                     </div>
                   ))
                 )}

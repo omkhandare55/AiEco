@@ -8,6 +8,7 @@ import { FALLBACK_BUILD_RESPONSE, HERO_EXAMPLE_PROMPTS, TEMPLATE_GALLERY, CURATE
 import { ComponentDetailPage } from './pages/ComponentDetailPage';
 import { ComponentsCatalogPage } from './pages/ComponentsCatalogPage';
 import { HomePage } from './pages/HomePage';
+import { LabCalculatorsPage } from './pages/LabCalculatorsPage';
 import { SpecialtyPage } from './pages/SpecialtyPage';
 import {
   fetchNvidiaModelsStatus,
@@ -226,10 +227,14 @@ export default function App() {
           }
         />
         <Route
+          path="/calculators"
+          element={<LabCalculatorsPage />}
+        />
+        <Route
           path="/chat"
           element={
             <SpecialtyPage
-              mode="build"
+              mode="chat"
               build={build}
               activeTab={activeTab}
               onTabChange={setActiveTab}

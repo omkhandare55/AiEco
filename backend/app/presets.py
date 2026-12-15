@@ -366,6 +366,221 @@ void loop() {
             "[00:00.500] Gyro Z bias: -0.04 dps | Loop: 312 us",
         ],
     },
+    {
+        "id": "ultrasonic-ranger",
+        "category": "STUDENT LAB",
+        "title": "HC-SR04 Ultrasonic & OLED",
+        "subtitle": "ESP32-C3 + HC-SR04 (1k/2k ECHO Divider) + SSD1306 OLED",
+        "mcu": "ESP32-C3FH4",
+        "board_env": "esp32-c3-devkitm-1",
+        "accent": "sky",
+        "prompt": "A beginner-safe ESP32-C3 ultrasonic distance meter using HC-SR04 with a 1k/2k resistor divider on 5V ECHO and an SSD1306 OLED.",
+        "bom": [
+            {"ref": "U1", "slug": "esp32-c3-supermini", "part_number": "ESP32-C3FH4", "name": "ESP32-C3 Wi-Fi MCU", "qty": 1, "package": "QFN-32", "unit_cost_usd": 1.85},
+            {"ref": "U2", "slug": "hc-sr04-ultrasonic", "part_number": "HC-SR04", "name": "HC-SR04 Ultrasonic Sensor (5V)", "qty": 1, "package": "Module-4P", "unit_cost_usd": 1.20},
+            {"ref": "U3", "slug": "ssd1306-oled-128x64", "part_number": "SSD1306-0.96-I2C", "name": "0.96\" I2C OLED Display", "qty": 1, "package": "Module-4P", "unit_cost_usd": 2.90},
+            {"ref": "U4", "slug": "ap2112k-3v3-ldo", "part_number": "AP2112K-3.3TRG1", "name": "AP2112K-3.3 600mA LDO", "qty": 1, "package": "SOT-23-5", "unit_cost_usd": 0.24},
+            {"ref": "R1,R2", "part_number": "RES-1K-2K-DIV", "name": "1 kOhm + 2 kOhm ECHO Divider", "qty": 1, "package": "Through-Hole", "unit_cost_usd": 0.05},
+        ],
+        "pins": {"TRIG": "GPIO4", "ECHO": "GPIO5 (via 1k/2k 3.3V divider)", "SDA": "GPIO6", "SCL": "GPIO7", "LED_STATUS": "GPIO8"},
+        "nets": [
+            {"name": "VBUS_5V", "voltage": "5.0V", "nodes": ["J1.VBUS", "U2.VCC", "U4.VIN"]},
+            {"name": "3V3", "voltage": "3.3V", "nodes": ["U4.VOUT", "U1.3V3", "U3.VCC"]},
+            {"name": "ECHO_3V3", "voltage": "3.3V", "nodes": ["U2.ECHO (5V)", "R1.1", "R2.1", "U1.GPIO5"]},
+            {"name": "I2C_SDA", "voltage": "3.3V", "nodes": ["U1.GPIO6", "U3.SDA (0x3C)"]},
+        ],
+        "pcb": {"width_mm": 62.0, "height_mm": 40.0, "layers": 2, "thickness_mm": 1.6, "trace_min_mm": 0.25, "drc_errors": 0, "finish": "HASL Lead-Free"},
+        "enclosure": {"style": "Dual-Transducer Desk Box", "width_mm": 68.0, "depth_mm": 46.0, "height_mm": 26.0, "wall_mm": 2.0, "cutouts": ["Twin 16mm Ultrasonic Eyes", "OLED Top Window", "USB-C Slot"]},
+        "platformio_ini": """[env:esp32-c3-devkitm-1]
+platform = espressif32
+board = esp32-c3-devkitm-1
+framework = arduino
+monitor_speed = 115200
+lib_deps =
+  adafruit/Adafruit SSD1306@^2.5.10
+  adafruit/Adafruit GFX Library@^1.11.9
+""",
+        "firmware_code": """#include <Arduino.h>
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+constexpr int PIN_TRIG = 4;
+constexpr int PIN_ECHO = 5; // Protected by 1k/2k divider (5V -> 3.3V)
+constexpr int PIN_I2C_SDA = 6;
+constexpr int PIN_I2C_SCL = 7;
+
+Adafruit_SSD1306 display(128, 64, &Wire, -1);
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(PIN_TRIG, OUTPUT);
+  pinMode(PIN_ECHO, INPUT);
+  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  display.setTextColor(SSD1306_WHITE);
+}
+
+void loop() {
+  digitalWrite(PIN_TRIG, LOW);
+  delayMicroseconds(2);
+  digitalWrite(PIN_TRIG, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(PIN_TRIG, LOW);
+  long duration_us = pulseIn(PIN_ECHO, HIGH, 30000);
+  float dist_cm = (duration_us > 0) ? (duration_us * 0.0343f / 2.0f) : -1.0f;
+  Serial.printf("Distance: %.1f cm\\n", dist_cm);
+  display.clearDisplay();
+  display.setCursor(0, 12);
+  display.printf("Dist: %.1f cm", dist_cm);
+  display.display();
+  delay(120);
+}
+""",
+        "telemetry": [
+            "[00:00.120] HC-SR04 Echo divider check: <= 3.33V HIGH",
+            "[00:00.250] Distance: 42.6 cm | OLED 0x3C refreshed",
+        ],
+    },
+    {
+        "id": "bme280-weather",
+        "category": "STUDENT LAB",
+        "title": "BME280 Weather Node",
+        "subtitle": "ESP32-C3 + BME280 (0x76) + SSD1306 OLED + AP2112K",
+        "mcu": "ESP32-C3FH4",
+        "board_env": "esp32-c3-devkitm-1",
+        "accent": "mint",
+        "prompt": "A compact ESP32-C3 weather station using Bosch BME280 pressure humidity temperature sensor (0x76) and 0.96 inch OLED display.",
+        "bom": [
+            {"ref": "U1", "slug": "esp32-c3-supermini", "part_number": "ESP32-C3FH4", "name": "ESP32-C3 Wi-Fi MCU", "qty": 1, "package": "QFN-32", "unit_cost_usd": 1.85},
+            {"ref": "U2", "slug": "bme280-env-sensor", "part_number": "BME280", "name": "Bosch BME280 Sensor", "qty": 1, "package": "LGA-8", "unit_cost_usd": 2.40},
+            {"ref": "U3", "slug": "ssd1306-oled-128x64", "part_number": "SSD1306-0.96-I2C", "name": "0.96\" I2C OLED Display", "qty": 1, "package": "Module-4P", "unit_cost_usd": 2.90},
+            {"ref": "U4", "slug": "ap2112k-3v3-ldo", "part_number": "AP2112K-3.3TRG1", "name": "AP2112K-3.3 600mA LDO", "qty": 1, "package": "SOT-23-5", "unit_cost_usd": 0.24},
+        ],
+        "pins": {"SDA": "GPIO6", "SCL": "GPIO7", "LED_STATUS": "GPIO8"},
+        "nets": [
+            {"name": "3V3", "voltage": "3.3V", "nodes": ["U4.VOUT", "U1.3V3", "U2.VDD", "U3.VCC"]},
+            {"name": "I2C_SDA", "voltage": "3.3V", "nodes": ["U1.GPIO6", "U2.SDI (0x76)", "U3.SDA (0x3C)"]},
+            {"name": "I2C_SCL", "voltage": "3.3V", "nodes": ["U1.GPIO7", "U2.SCK", "U3.SCL"]},
+        ],
+        "pcb": {"width_mm": 54.0, "height_mm": 38.0, "layers": 2, "thickness_mm": 1.6, "trace_min_mm": 0.25, "drc_errors": 0, "finish": "HASL Lead-Free"},
+        "enclosure": {"style": "Louvred Sensor Pod", "width_mm": 60.0, "depth_mm": 44.0, "height_mm": 22.0, "wall_mm": 2.0, "cutouts": ["USB-C Slot", "OLED Window", "Airflow Louvres"]},
+        "platformio_ini": """[env:esp32-c3-devkitm-1]
+platform = espressif32
+board = esp32-c3-devkitm-1
+framework = arduino
+monitor_speed = 115200
+lib_deps =
+  adafruit/Adafruit BME280 Library@^2.2.4
+  adafruit/Adafruit SSD1306@^2.5.10
+  adafruit/Adafruit GFX Library@^1.11.9
+""",
+        "firmware_code": """#include <Arduino.h>
+#include <Wire.h>
+#include <Adafruit_BME280.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+constexpr int PIN_I2C_SDA = 6;
+constexpr int PIN_I2C_SCL = 7;
+
+Adafruit_BME280 bme;
+Adafruit_SSD1306 display(128, 64, &Wire, -1);
+
+void setup() {
+  Serial.begin(115200);
+  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+  if (!bme.begin(0x76, &Wire)) Serial.println("BME280 not found at 0x76 (check SDO pin!)");
+  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  display.setTextColor(SSD1306_WHITE);
+}
+
+void loop() {
+  float t = bme.readTemperature();
+  float p = bme.readPressure() / 100.0f;
+  float h = bme.readHumidity();
+  Serial.printf("T=%.2f C | P=%.1f hPa | RH=%.1f %%\\n", t, p, h);
+  display.clearDisplay();
+  display.setCursor(0, 8);
+  display.printf("%.1fC  %.0f%%\n%.1f hPa", t, h, p);
+  display.display();
+  delay(1000);
+}
+""",
+        "telemetry": [
+            "[00:00.090] BME280 ID 0x60 verified at I2C 0x76",
+            "[00:01.000] T=24.2 C | P=1012.4 hPa | RH=48.1 %",
+        ],
+    },
+    {
+        "id": "ads1115-logger",
+        "category": "STUDENT LAB",
+        "title": "16-Bit Voltage Logger",
+        "subtitle": "ESP32-C3 + TI ADS1115 (0x48) + OLED Instrumentation",
+        "mcu": "ESP32-C3FH4",
+        "board_env": "esp32-c3-devkitm-1",
+        "accent": "butter",
+        "prompt": "A precision 4-channel 16-bit lab voltage logger built with ESP32-C3, TI ADS1115 I2C ADC (0x48), and SSD1306 OLED.",
+        "bom": [
+            {"ref": "U1", "slug": "esp32-c3-supermini", "part_number": "ESP32-C3FH4", "name": "ESP32-C3 Wi-Fi MCU", "qty": 1, "package": "QFN-32", "unit_cost_usd": 1.85},
+            {"ref": "U2", "slug": "ads1115-adc", "part_number": "ADS1115IDGSR", "name": "TI ADS1115 16-Bit ADC", "qty": 1, "package": "VSSOP-10", "unit_cost_usd": 1.95},
+            {"ref": "U3", "slug": "ssd1306-oled-128x64", "part_number": "SSD1306-0.96-I2C", "name": "0.96\" I2C OLED Display", "qty": 1, "package": "Module-4P", "unit_cost_usd": 2.90},
+            {"ref": "U4", "slug": "ap2112k-3v3-ldo", "part_number": "AP2112K-3.3TRG1", "name": "AP2112K-3.3 600mA LDO", "qty": 1, "package": "SOT-23-5", "unit_cost_usd": 0.24},
+        ],
+        "pins": {"SDA": "GPIO6", "SCL": "GPIO7", "LED_STATUS": "GPIO8"},
+        "nets": [
+            {"name": "3V3", "voltage": "3.3V", "nodes": ["U4.VOUT", "U1.3V3", "U2.VDD", "U3.VCC"]},
+            {"name": "I2C_SDA", "voltage": "3.3V", "nodes": ["U1.GPIO6", "U2.SDA (0x48)", "U3.SDA (0x3C)"]},
+        ],
+        "pcb": {"width_mm": 58.0, "height_mm": 40.0, "layers": 2, "thickness_mm": 1.6, "trace_min_mm": 0.25, "drc_errors": 0, "finish": "ENIG Lead-Free"},
+        "enclosure": {"style": "Lab Bench Probe Box", "width_mm": 64.0, "depth_mm": 46.0, "height_mm": 24.0, "wall_mm": 2.2, "cutouts": ["4-Ch Screw Terminal Slot", "OLED Window", "USB-C"]},
+        "platformio_ini": """[env:esp32-c3-devkitm-1]
+platform = espressif32
+board = esp32-c3-devkitm-1
+framework = arduino
+monitor_speed = 115200
+lib_deps =
+  adafruit/Adafruit ADS1X15@^2.5.0
+  adafruit/Adafruit SSD1306@^2.5.10
+  adafruit/Adafruit GFX Library@^1.11.9
+""",
+        "firmware_code": """#include <Arduino.h>
+#include <Wire.h>
+#include <Adafruit_ADS1X15.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+constexpr int PIN_I2C_SDA = 6;
+constexpr int PIN_I2C_SCL = 7;
+
+Adafruit_ADS1115 ads;
+Adafruit_SSD1306 display(128, 64, &Wire, -1);
+
+void setup() {
+  Serial.begin(115200);
+  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+  ads.setGain(GAIN_ONE); // +/-4.096V scale (remember physical pin <= VDD + 0.3V!)
+  if (!ads.begin(0x48, &Wire)) Serial.println("ADS1115 not found at 0x48");
+  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  display.setTextColor(SSD1306_WHITE);
+}
+
+void loop() {
+  int16_t raw0 = ads.readADC_SingleEnded(0);
+  float v0 = ads.computeVolts(raw0);
+  Serial.printf("CH0: %d raw | %.4f V\\n", raw0, v0);
+  display.clearDisplay();
+  display.setCursor(0, 12);
+  display.printf("AIN0: %.4f V", v0);
+  display.display();
+  delay(250);
+}
+""",
+        "telemetry": [
+            "[00:00.100] ADS1115 0x48 initialized (GAIN_ONE)",
+            "[00:00.350] CH0: 13200 raw | 1.6500 V",
+        ],
+    },
 ]
 
 # Remaining compact showcase cards from Tinkered AI's 20-device gallery

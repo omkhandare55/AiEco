@@ -63,9 +63,24 @@ export const HERO_EXAMPLE_PROMPTS: Array<{ label: string; templateId: string; pr
     prompt:
       'A 5-inch freestyle FPV flight controller using STM32F405RGT6, TDK ICM-42688-P SPI IMU, OSD, and 4x bidirectional DShot600 outputs.',
   },
+  {
+    label: 'Ultrasonic Lab',
+    templateId: 'ultrasonic-ranger',
+    prompt:
+      'A beginner-safe ESP32-C3 ultrasonic distance meter using HC-SR04 with a 1k/2k resistor divider on 5V ECHO and an SSD1306 OLED.',
+  },
+  {
+    label: 'BME280 Weather',
+    templateId: 'bme280-weather',
+    prompt:
+      'A compact ESP32-C3 weather station using Bosch BME280 pressure humidity temperature sensor (0x76) and 0.96 inch OLED display.',
+  },
 ];
 
 export const TEMPLATE_GALLERY: TemplateGalleryItem[] = [
+  { id: 'ultrasonic-ranger', category: 'STUDENT LAB', title: 'HC-SR04 Ultrasonic & OLED', subtitle: 'ESP32-C3 + HC-SR04 (1k/2k Divider) + OLED', mcu: 'ESP32-C3FH4', accent: 'sky', prompt: HERO_EXAMPLE_PROMPTS[4].prompt },
+  { id: 'bme280-weather', category: 'STUDENT LAB', title: 'BME280 Weather Node', subtitle: 'ESP32-C3 + BME280 (0x76) + SSD1306 OLED', mcu: 'ESP32-C3FH4', accent: 'mint', prompt: HERO_EXAMPLE_PROMPTS[5].prompt },
+  { id: 'ads1115-logger', category: 'STUDENT LAB', title: '16-Bit Voltage Logger', subtitle: 'ESP32-C3 + TI ADS1115 (0x48) + OLED', mcu: 'ESP32-C3FH4', accent: 'butter', prompt: 'A precision 4-channel 16-bit lab voltage logger built with ESP32-C3, TI ADS1115 I2C ADC (0x48), and SSD1306 OLED.' },
   { id: 'co2-monitor', category: 'AIR QUALITY', title: 'CO₂ monitor', subtitle: 'ESP32-C3 + SCD41 + SHT40 + 0.96" OLED + USB-C Li-Ion', mcu: 'ESP32-C3FH4', accent: 'sky', prompt: HERO_EXAMPLE_PROMPTS[0].prompt },
   { id: 'fpv-quad', category: 'DRONE', title: '5-inch FPV quad', subtitle: 'STM32F405 + ICM-42688-P + 4x DShot600 + OSD', mcu: 'STM32F405RGT6', accent: 'coral', prompt: HERO_EXAMPLE_PROMPTS[3].prompt },
   { id: 'robot-joint-servo', category: 'ROBOTICS', title: 'Robot joint servo', subtitle: 'STM32G431CB + DRV8316C + AS5048A FOC + CAN-FD', mcu: 'STM32G431CB', accent: 'coral', prompt: HERO_EXAMPLE_PROMPTS[2].prompt },

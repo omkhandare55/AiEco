@@ -157,6 +157,12 @@ def _infer_template_id(prompt: str, hint: str | None) -> str:
     if hint:
         return hint
     lower_p = prompt.lower()
+    if any(w in lower_p for w in ["hc-sr04", "ultrasonic", "sonar", "distance"]):
+        return "ultrasonic-ranger"
+    if any(w in lower_p for w in ["bme280", "bmp280", "weather", "barometer"]):
+        return "bme280-weather"
+    if any(w in lower_p for w in ["ads1115", "adc", "voltage logger", "analog"]):
+        return "ads1115-logger"
     if any(w in lower_p for w in ["bench supply", "tps55289", "ina228", "buck-boost", "power supply"]):
         return "bench-supply"
     if any(w in lower_p for w in ["foc", "drv8316", "servo", "motor", "robot", "as5048", "stm32g4"]):

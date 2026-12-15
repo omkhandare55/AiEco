@@ -99,18 +99,18 @@ export function SiteFooter() {
             <div>
               <h3>Engineering</h3>
               <ul>
-                <li><Link to="/circuit-design">Circuit design</Link></li>
+                <li><Link to="/calculators">EE lab calculators</Link></li>
                 <li><Link to="/perfboard-layout">Perfboard layout</Link></li>
                 <li><Link to="/components">Component catalog</Link></li>
-                <li><Link to="/components/scd41-co2-sensor">SCD41 pinout guide</Link></li>
+                <li><Link to="/components/ads1115-adc">ADS1115 16-bit ADC guide</Link></li>
               </ul>
             </div>
             <div>
-              <h3>NVIDIA SLM</h3>
+              <h3>NVIDIA NIM &amp; RAG</h3>
               <ul>
-                <li><Link to="/build">Llama 3.1 8B Instruct</Link></li>
-                <li><Link to="/build">Qwen 2.5 Coder 32B</Link></li>
-                <li><Link to="/build">Datasheet RAG index</Link></li>
+                <li><Link to="/chat">Live AI Engineering Chat</Link></li>
+                <li><Link to="/build">PlatformIO Firmware Audit</Link></li>
+                <li><Link to="/build">Hybrid PDF Datasheet RAG</Link></li>
                 <li><Link to="/build">QLoRA fine-tuning pipeline</Link></li>
               </ul>
             </div>

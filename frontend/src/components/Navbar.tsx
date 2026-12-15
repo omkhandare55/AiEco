@@ -37,10 +37,10 @@ export function Navbar({
     selectedModel.split('/').pop();
 
   const navItems = [
-    { to: '/electronics', label: 'Electronics design' },
-    { to: '/mechanical', label: 'Mechanical design' },
+    { to: '/electronics', label: 'Electronics' },
+    { to: '/mechanical', label: 'Enclosure' },
     { to: '/build', label: 'Firmware' },
-    { to: '/simulate', label: '3D simulator' },
+    { to: '/calculators', label: 'Lab Tools' },
     { to: '/chat', label: 'AI Chat' },
     { to: '/components', label: 'Components' },
   ];
