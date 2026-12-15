@@ -2,7 +2,16 @@
 .env
 *.env
 !.env.example
+!.env.production.example
 backend/.env
+
+# Local databases, uploads & PlatformIO build cache
+*.db
+*.sqlite
+*.sqlite3
+backend/aieco.db*
+backend/uploads/
+.pio/
 
 # Python / FastAPI
 .venv/

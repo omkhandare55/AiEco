@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Navbar } from './components/Navbar';
 import { NvidiaKeyModal } from './components/NvidiaKeyModal';
+import { SavedProjectsModal } from './components/SavedProjectsModal';
 import { SiteFooter } from './components/SiteFooter';
 import { FALLBACK_BUILD_RESPONSE, HERO_EXAMPLE_PROMPTS, TEMPLATE_GALLERY } from './data/fallbackData';
 import { ComponentDetailPage } from './pages/ComponentDetailPage';
@@ -41,6 +42,7 @@ export default function App() {
   const [isGenerating, setIsGenerating] = useState(false);
 
   const [keyModalOpen, setKeyModalOpen] = useState(false);
+  const [projectsModalOpen, setProjectsModalOpen] = useState(false);
   const [hasKey, setHasKey] = useState(Boolean(getSavedNvidiaKey()));
   const [liveConnected, setLiveConnected] = useState(false);
 
@@ -88,6 +90,7 @@ export default function App() {
         hasKey={hasKey}
         liveConnected={liveConnected}
         onOpenKeyModal={() => setKeyModalOpen(true)}
+        onOpenProjectsModal={() => setProjectsModalOpen(true)}
       />
 
       <Routes>
@@ -227,6 +230,17 @@ export default function App() {
         onStatusUpdated={(k, live) => {
           setHasKey(k);
           setLiveConnected(live);
+        }}
+      />
+
+      <SavedProjectsModal
+        open={projectsModalOpen}
+        onClose={() => setProjectsModalOpen(false)}
+        currentBuild={build}
+        selectedModel={selectedModel}
+        onLoadBuild={(loaded) => {
+          setBuild(loaded);
+          setPrompt(loaded.blueprint.prompt);
         }}
       />
     </BrowserRouter>

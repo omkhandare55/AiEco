@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Box,
@@ -9,7 +9,10 @@ import {
   Download,
   FileSpreadsheet,
   Layers,
+  Play,
   RefreshCw,
+  Save,
+  Send,
   ShieldCheck,
   Sparkles,
   Terminal,
@@ -17,14 +20,29 @@ import {
   Wrench,
 } from 'lucide-react';
 import { CURATED_MODELS } from '../data/fallbackData';
-import { runBuildTestRepairLoop, verifyFirmwareCode } from '../services/api';
 import {
+  compileFirmwareBackend,
+  exportEnclosureStl,
+  exportSchematicFile,
+  runBuildTestRepairLoop,
+  saveProjectToDb,
+  verifyFirmwareCode,
+} from '../services/api';
+import {
+  CompilerResult,
   GenerateBuildResponse,
   LoopRound,
   PhysicsAnalysisCard,
   WorkspaceTabId,
 } from '../types/hardware';
 import { Component3DSimulator } from './Component3DSimulator';
+
+interface WebSerialPortLike {
+  open: (options: { baudRate: number }) => Promise<void>;
+  close: () => Promise<void>;
+  readable?: ReadableStream<Uint8Array> | null;
+  writable?: WritableStream<Uint8Array> | null;
+}
 
 interface WorkspaceStageProps {
   build: GenerateBuildResponse;
@@ -132,9 +150,17 @@ export function WorkspaceStage({
   const [repairModel, setRepairModel] = useState('qwen/qwen2.5-coder-32b-instruct');
   const [maxRounds, setMaxRounds] = useState(3);
   const [saveForFinetune, setSaveForFinetune] = useState(true);
+  const [useRealCompiler, setUseRealCompiler] = useState(false);
+  const [compiling, setCompiling] = useState(false);
+  const [compilerResult, setCompilerResult] = useState<CompilerResult | null>(build.compiler || null);
   const [finetuneCount, setFinetuneCount] = useState(build.finetune_stats?.verified_trace_count || 0);
   const [copied, setCopied] = useState(false);
+  const [saveToast, setSaveToast] = useState<string | null>(null);
   const [serialStatus, setSerialStatus] = useState<string>('Ready for Web Serial (Chromium USB)');
+  const [serialConnected, setSerialConnected] = useState(false);
+  const [serialTxInput, setSerialTxInput] = useState('');
+  const serialPortRef = useRef<WebSerialPortLike | null>(null);
+  const serialReaderRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
 
   // Analyses thermal interactive slider
   const [ambientC, setAmbientC] = useState(25);
@@ -145,10 +171,18 @@ export function WorkspaceStage({
     setSerialLines(bp.telemetry || []);
     setSimTargetPart('device');
     setWallMm(bp.enclosure?.wall_mm || 2.0);
+    setCompilerResult(build.compiler || null);
     if (build.loop_history) setLoopHistory(build.loop_history);
     if (build.finetune_stats) setFinetuneCount(build.finetune_stats.verified_trace_count);
     setVerifyMsg(null);
-  }, [bp, build.firmware_audit, build.loop_history, build.finetune_stats]);
+  }, [bp, build.firmware_audit, build.loop_history, build.finetune_stats, build.compiler]);
+
+  useEffect(() => {
+    return () => {
+      serialReaderRef.current?.cancel().catch(() => {});
+      serialPortRef.current?.close().catch(() => {});
+    };
+  }, []);
 
   // Subtle live simulated telemetry tick in Prototype mode
   useEffect(() => {
@@ -214,10 +248,12 @@ export function WorkspaceStage({
       maxRounds,
       initialCode: editedCode,
       saveForFinetune,
+      useRealCompiler,
     });
     setEditedCode(res.blueprint.firmware_code);
     setAuditState(res.firmware_audit);
     setLoopHistory(res.loop_history || []);
+    setCompilerResult(res.compiler || null);
     if (res.finetune_stats) setFinetuneCount(res.finetune_stats.verified_trace_count);
     setLoopRunning(false);
     setVerifyMsg(
@@ -260,18 +296,142 @@ export function WorkspaceStage({
     handleDownloadFile(`${bp.id}-bom.csv`, header + rows);
   };
 
+  const handleRealCompile = async () => {
+    setCompiling(true);
+    setVerifyMsg('Invoking backend PlatformIO compiler...');
+    try {
+      const res = await compileFirmwareBackend({
+        code: editedCode,
+        targetBoard: bp.board_env,
+        platformioIni: bp.platformio_ini,
+        expectedPins: bp.pins,
+        bom: bp.bom,
+      });
+      setAuditState(res.static_audit);
+      setCompilerResult(res.compiler);
+      if (!res.compiler.available) {
+        setVerifyMsg('PlatformIO (`pio`) not installed on server — static checks updated.');
+      } else if (res.compiler.success) {
+        setVerifyMsg(`PlatformIO build succeeded (${res.compiler.binary_bytes || 0} bytes firmware.bin).`);
+      } else {
+        setVerifyMsg(`PlatformIO reported ${res.compiler.errors.length} compile error(s).`);
+      }
+    } catch (err) {
+      setVerifyMsg(err instanceof Error ? err.message : 'Start backend server for real PlatformIO compilation.');
+    } finally {
+      setCompiling(false);
+    }
+  };
+
+  const handleDownloadCompiledBin = () => {
+    if (!compilerResult?.bin_base64) return;
+    const raw = atob(compilerResult.bin_base64);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    const blob = new Blob([bytes], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${bp.id || 'firmware'}.bin`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleQuickSaveProject = async () => {
+    try {
+      const saved = await saveProjectToDb({
+        title: bp.title,
+        build: { ...build, blueprint: { ...bp, firmware_code: editedCode }, firmware_audit: auditState },
+        modelUsed: selectedModel,
+      });
+      setSaveToast(`Saved "${saved.title}"`);
+      window.setTimeout(() => setSaveToast(null), 2600);
+    } catch {
+      setSaveToast('Start backend DB (port 8000) to save');
+      window.setTimeout(() => setSaveToast(null), 2800);
+    }
+  };
+
+  const handleWebSerialDisconnect = async () => {
+    try {
+      await serialReaderRef.current?.cancel();
+      serialReaderRef.current?.releaseLock();
+      serialReaderRef.current = null;
+      await serialPortRef.current?.close();
+    } catch {
+      // ignore close errors
+    } finally {
+      serialPortRef.current = null;
+      setSerialConnected(false);
+      setSerialStatus('USB serial disconnected.');
+    }
+  };
+
   const handleWebSerialConnect = async () => {
-    const nav = navigator as Navigator & { serial?: { requestPort: () => Promise<{ open: (o: { baudRate: number }) => Promise<void> }> } };
+    if (serialConnected) {
+      await handleWebSerialDisconnect();
+      return;
+    }
+    const nav = navigator as Navigator & { serial?: { requestPort: () => Promise<WebSerialPortLike> } };
     if (!nav.serial) {
-      setSerialStatus('Web Serial requires Chromium/Edge over HTTPS/localhost.');
+      setSerialStatus('Web Serial requires Chrome/Edge over HTTPS or localhost.');
       return;
     }
     try {
       const port = await nav.serial.requestPort();
       await port.open({ baudRate: 115200 });
-      setSerialStatus('Serial port connected at 115200 baud — ready to stream/flash.');
+      serialPortRef.current = port;
+      setSerialConnected(true);
+      setSerialStatus('Live USB UART @ 115200 baud — streaming frames.');
+
+      if (port.readable) {
+        const reader = port.readable.getReader();
+        serialReaderRef.current = reader;
+        const decoder = new TextDecoder();
+        let buffer = '';
+        (async () => {
+          try {
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              if (value) {
+                buffer += decoder.decode(value, { stream: true });
+                const parts = buffer.split(/\r?\n/);
+                buffer = parts.pop() || '';
+                const cleanLines = parts.map((l) => l.trim()).filter(Boolean);
+                if (cleanLines.length > 0) {
+                  setSerialLines((prev) => [...prev.slice(-18), ...cleanLines.map((l) => `[USB] ${l}`)]);
+                }
+              }
+            }
+          } catch {
+            // port closed or cancelled
+          }
+        })();
+      }
     } catch (err) {
+      setSerialConnected(false);
       setSerialStatus(err instanceof Error ? err.message : 'Port selection cancelled.');
+    }
+  };
+
+  const handleSendSerialCommand = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cmd = serialTxInput.trim();
+    if (!cmd) return;
+    if (serialPortRef.current?.writable) {
+      try {
+        const writer = serialPortRef.current.writable.getWriter();
+        await writer.write(new TextEncoder().encode(cmd + '\n'));
+        writer.releaseLock();
+        setSerialLines((prev) => [...prev.slice(-18), `[TX>] ${cmd}`]);
+        setSerialTxInput('');
+      } catch (err) {
+        setSerialStatus(err instanceof Error ? err.message : 'TX failed.');
+      }
+    } else {
+      setSerialLines((prev) => [...prev.slice(-18), `[SIM TX>] ${cmd} (connect USB for real MCU)`]);
+      setSerialTxInput('');
     }
   };
 
@@ -321,6 +481,15 @@ export function WorkspaceStage({
           >
             {build.slm_meta?.live_inference ? 'NVIDIA NIM LIVE' : 'GROUNDED PRESET'} • {bp.mcu}
           </span>
+          <button
+            type="button"
+            className="btn-secondary-pill"
+            style={{ minHeight: 38, padding: '0.4rem 0.9rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+            onClick={handleQuickSaveProject}
+            title="Persist active build to SQLite / PostgreSQL"
+          >
+            <Save size={14} /> {saveToast || 'Save Build'}
+          </button>
           <button
             type="button"
             className="btn-secondary-pill"
@@ -685,7 +854,43 @@ export function WorkspaceStage({
                   )}
                 </div>
 
-                <div style={{ marginTop: '0.9rem', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                <form onSubmit={handleSendSerialCommand} style={{ marginTop: '0.55rem', display: 'flex', gap: '0.4rem' }}>
+                  <input
+                    type="text"
+                    value={serialTxInput}
+                    onChange={(e) => setSerialTxInput(e.target.value)}
+                    placeholder={serialConnected ? 'Send UART TX command...' : 'Connect USB Serial or test TX...'}
+                    className="mono"
+                    style={{
+                      flex: 1,
+                      background: '#13151a',
+                      border: '1px solid #2a2e38',
+                      borderRadius: 8,
+                      padding: '0.42rem 0.65rem',
+                      color: '#fff',
+                      fontSize: '0.7rem',
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    style={{
+                      padding: '0.42rem 0.7rem',
+                      borderRadius: 8,
+                      border: 0,
+                      background: '#2d9b6d',
+                      color: '#fff',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      fontSize: '0.7rem',
+                    }}
+                  >
+                    <Send size={12} /> TX
+                  </button>
+                </form>
+
+                <div style={{ marginTop: '0.65rem', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
                   <button
                     type="button"
                     onClick={() => onTabChange('firmware')}
@@ -838,6 +1043,49 @@ export function WorkspaceStage({
                   <text x="12" y="20" fill="#8bffbd" fontSize="9" fontFamily="monospace">SCL 100kHz Square</text>
                   <text x="12" y="78" fill="#f1cb58" fontSize="9" fontFamily="monospace">VDD 3.30V (-45mV TX dip)</text>
                 </svg>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginTop: '0.95rem' }}>
+                  <button
+                    type="button"
+                    onClick={() => exportSchematicFile('cir', bp).catch((e) => setVerifyMsg(String(e)))}
+                    style={{
+                      padding: '0.55rem 0.65rem',
+                      borderRadius: 9,
+                      border: '1px solid #2f3542',
+                      background: '#181b23',
+                      color: '#f1cb58',
+                      fontSize: '0.74rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 5,
+                    }}
+                  >
+                    <Download size={13} /> SPICE (.cir)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => exportSchematicFile('net', bp).catch((e) => setVerifyMsg(String(e)))}
+                    style={{
+                      padding: '0.55rem 0.65rem',
+                      borderRadius: 9,
+                      border: '1px solid #2f3542',
+                      background: '#181b23',
+                      color: '#89b8ff',
+                      fontSize: '0.74rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 5,
+                    }}
+                  >
+                    <Download size={13} /> KiCad (.net)
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -1090,7 +1338,7 @@ export function WorkspaceStage({
                   </select>
                 </label>
 
-                <div style={{ background: '#15251f', border: '1px solid #2d9b6d', borderRadius: 12, padding: '0.9rem' }}>
+                <div style={{ background: '#15251f', border: '1px solid #2d9b6d', borderRadius: 12, padding: '0.9rem', marginBottom: '0.95rem' }}>
                   <div className="mono" style={{ fontSize: '0.68rem', color: '#8bffbd', fontWeight: 700, marginBottom: '0.45rem' }}>
                     MECHANICAL CLEARANCE PASS
                   </div>
@@ -1100,6 +1348,36 @@ export function WorkspaceStage({
                     <li>Stand-off bosses aligned to M2.5 mounting holes</li>
                   </ul>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportEnclosureStl({
+                      title: bp.title,
+                      width_mm: bp.enclosure.width_mm,
+                      depth_mm: bp.enclosure.depth_mm,
+                      height_mm: bp.enclosure.height_mm,
+                      wall_mm: wallMm,
+                    }).catch((e) => setVerifyMsg(String(e)))
+                  }
+                  style={{
+                    width: '100%',
+                    padding: '0.68rem 1rem',
+                    borderRadius: 10,
+                    border: 0,
+                    background: '#0b5fff',
+                    color: '#fff',
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <Download size={15} /> Download 3D Printable .STL Case
+                </button>
               </div>
             </div>
           )}
@@ -1443,6 +1721,60 @@ export function WorkspaceStage({
                       SLM Auto-Fix
                     </button>
                   </div>
+
+                  <div style={{ display: 'flex', gap: '0.45rem', marginTop: 8 }}>
+                    <button
+                      type="button"
+                      disabled={compiling}
+                      onClick={handleRealCompile}
+                      style={{
+                        flex: 1,
+                        padding: '0.48rem',
+                        borderRadius: 8,
+                        border: '1px solid #304166',
+                        background: '#172136',
+                        color: '#9ec4ff',
+                        fontSize: '0.72rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 5,
+                      }}
+                    >
+                      <Play size={12} /> {compiling ? 'Compiling (PlatformIO)...' : 'Real Compile (PlatformIO)'}
+                    </button>
+                    {compilerResult?.bin_base64 && (
+                      <button
+                        type="button"
+                        onClick={handleDownloadCompiledBin}
+                        style={{
+                          padding: '0.48rem 0.65rem',
+                          borderRadius: 8,
+                          border: 0,
+                          background: '#0b5fff',
+                          color: '#fff',
+                          fontSize: '0.72rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                        }}
+                      >
+                        <Download size={12} /> .bin
+                      </button>
+                    )}
+                  </div>
+
+                  {compilerResult && (
+                    <div className="mono" style={{ marginTop: 7, fontSize: '0.64rem', color: compilerResult.success ? '#8bffbd' : '#ffd479' }}>
+                      {compilerResult.available
+                        ? `Compiler: ${compilerResult.compiler} (${compilerResult.success ? 'PASS' : 'FAILED'})`
+                        : 'PlatformIO CLI (`pio`) not installed on server — static check active.'}
+                    </div>
+                  )}
                   {verifyMsg && (
                     <div className="mono" style={{ marginTop: 8, fontSize: '0.67rem', color: '#d7dadf' }}>
                       {verifyMsg}
@@ -1494,9 +1826,13 @@ export function WorkspaceStage({
                     </select>
                   </div>
 
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.72rem', color: '#c4c8d0', marginBottom: 8 }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.72rem', color: '#c4c8d0', marginBottom: 6 }}>
                     <input type="checkbox" checked={saveForFinetune} onChange={(e) => setSaveForFinetune(e.target.checked)} />
                     <span>Export verified trace to LoRA JSONL ({finetuneCount})</span>
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.72rem', color: '#c4c8d0', marginBottom: 8 }}>
+                    <input type="checkbox" checked={useRealCompiler} onChange={(e) => setUseRealCompiler(e.target.checked)} />
+                    <span>Run PlatformIO GCC compiler per round</span>
                   </label>
 
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '0.45rem' }}>
@@ -1558,7 +1894,7 @@ export function WorkspaceStage({
                       gap: 6,
                     }}
                   >
-                    <Usb size={14} /> Connect & Flash via Web Serial
+                    <Usb size={14} /> {serialConnected ? 'Disconnect Live USB Serial' : 'Connect Live USB Serial (115200)'}
                   </button>
                   <div className="mono" style={{ marginTop: 6, fontSize: '0.64rem', color: '#9ea0a8' }}>
                     {serialStatus}

@@ -1,0 +1,45 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: aieco
+      POSTGRES_PASSWORD: aieco_dev_password
+      POSTGRES_DB: aieco
+    ports:
+      - "5432:5432"
+    volumes:
+      - aieco_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aieco"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      args:
+        INSTALL_PLATFORMIO: "0"
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://aieco:aieco_dev_password@db:5432/aieco
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+      CORS_ORIGINS: http://localhost:4173,http://localhost:5173,http://localhost
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "4173:80"
+
+volumes:
+  aieco_pgdata:

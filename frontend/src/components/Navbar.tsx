@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Cpu, KeyRound, Menu, X } from 'lucide-react';
+import { Cpu, Database, KeyRound, Menu, X } from 'lucide-react';
 import { CURATED_MODELS } from '../data/fallbackData';
 
 interface NavbarProps {
@@ -8,9 +8,16 @@ interface NavbarProps {
   hasKey: boolean;
   liveConnected: boolean;
   onOpenKeyModal: () => void;
+  onOpenProjectsModal: () => void;
 }
 
-export function Navbar({ selectedModel, hasKey, liveConnected, onOpenKeyModal }: NavbarProps) {
+export function Navbar({
+  selectedModel,
+  hasKey,
+  liveConnected,
+  onOpenKeyModal,
+  onOpenProjectsModal,
+}: NavbarProps) {
   const location = useLocation();
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -62,6 +69,16 @@ export function Navbar({ selectedModel, hasKey, liveConnected, onOpenKeyModal }:
         </nav>
 
         <div className="nav-actions">
+          <button
+            type="button"
+            className="slm-pill-btn"
+            onClick={onOpenProjectsModal}
+            title="Open Saved Projects DB & Upload PDF Datasheets"
+          >
+            <Database size={14} />
+            <span>Projects</span>
+          </button>
+
           <button
             type="button"
             className="slm-pill-btn"

@@ -106,6 +106,17 @@ export interface FinetuneStats {
   ready_for_lora: boolean;
 }
 
+export interface CompilerResult {
+  available: boolean;
+  compiler: string;
+  success: boolean;
+  errors: Array<{ line?: number | null; severity: string; message: string }>;
+  warnings: Array<{ line?: number | null; severity: string; message: string }>;
+  raw_log: string;
+  bin_base64?: string | null;
+  binary_bytes?: number;
+}
+
 export interface GenerateBuildResponse {
   blueprint: DeviceBlueprint;
   analyses: PhysicsAnalysisCard[];
@@ -114,12 +125,37 @@ export interface GenerateBuildResponse {
   matched_components?: string[];
   slm_meta?: SlmMeta;
   loop_history?: LoopRound[];
+  compiler?: CompilerResult | null;
   finetune_record?: {
     saved: boolean;
     trace_id: string;
     verified_trace_count: number;
   } | null;
   finetune_stats?: FinetuneStats;
+}
+
+export interface SavedProjectSummary {
+  id: string;
+  title: string;
+  prompt: string;
+  board: string;
+  model_used?: string | null;
+  supply_voltage_v: number;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface SavedProjectFull extends SavedProjectSummary, GenerateBuildResponse {}
+
+export interface DatasheetDocMeta {
+  id: string;
+  part_number: string;
+  filename: string;
+  page_count: number;
+  chunk_count: number;
+  sha256: string;
+  embeddings_generated?: boolean;
+  created_at?: string | null;
 }
 
 export interface TemplateGalleryItem {

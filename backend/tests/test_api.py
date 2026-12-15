@@ -1,7 +1,15 @@
-"""Backend tests for RAG retrieval, deterministic physics verification, and FastAPI endpoints."""
+"""Backend tests for RAG retrieval, SQLite persistence, CAD exports, and FastAPI endpoints."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
 
 from fastapi.testclient import TestClient
 
+from app.compiler import _parse_gcc_output, _sanitize_platformio_ini, compile_with_platformio
+from app.database import configure_database
+from app.exporters import generate_enclosure_stl, generate_kicad_netlist, generate_spice_netlist
 from app.main import app
 from app.physics_verifier import run_physics_analyses, verify_firmware_static
 from app.rag_store import retrieve_relevant_components
@@ -16,6 +24,8 @@ def test_health_and_catalog() -> None:
     assert data["status"] == "ok"
     assert data["components_indexed"] >= 10
     assert data["templates_available"] >= 19
+    assert "db" in data
+    assert "compiler" in data
 
     comp = client.get("/api/components/scd41-co2-sensor")
     assert comp.status_code == 200
@@ -62,7 +72,7 @@ def test_generate_endpoint_grounded_fallback_without_key() -> None:
 
 
 def test_build_test_repair_loop_heals_broken_firmware_and_logs_finetune() -> None:
-    broken_sketch = "void setup() { Wire.begin(); Serial.println(\"boot\");"
+    broken_sketch = 'void setup() { Wire.begin(); Serial.println("boot");'
     res = client.post(
         "/api/loop",
         json={
@@ -79,3 +89,88 @@ def test_build_test_repair_loop_heals_broken_firmware_and_logs_finetune() -> Non
     assert data["firmware_audit"]["compile_ready"] is True
     assert data["firmware_audit"]["score"] >= 90
     assert data["finetune_stats"]["verified_trace_count"] >= 1
+
+
+def test_projects_crud_persistence(tmp_path: Path) -> None:
+    test_db = f"sqlite:///{(tmp_path / 'test_projects.db').as_posix()}"
+    configure_database(test_db)
+
+    bp_res = client.post(
+        "/api/generate",
+        json={"prompt": "Build an ESP32-C3 CO2 monitor with SCD41", "model": "meta/llama-3.1-8b-instruct"},
+    ).json()
+
+    save_res = client.post(
+        "/api/projects",
+        json={
+            "title": "CO2 Node v1",
+            "prompt": "Build an ESP32-C3 CO2 monitor with SCD41",
+            "blueprint": bp_res["blueprint"],
+            "analyses": bp_res["analyses"],
+            "firmware_audit": bp_res["firmware_audit"],
+            "rag_context": bp_res["rag_context"],
+        },
+    )
+    assert save_res.status_code == 200
+    pid = save_res.json()["project"]["id"]
+
+    list_res = client.get("/api/projects")
+    assert list_res.status_code == 200
+    assert any(p["id"] == pid for p in list_res.json()["projects"])
+
+    get_res = client.get(f"/api/projects/{pid}")
+    assert get_res.status_code == 200
+    assert get_res.json()["project"]["title"] == "CO2 Node v1"
+
+    del_res = client.delete(f"/api/projects/{pid}")
+    assert del_res.status_code == 200
+    assert client.get(f"/api/projects/{pid}").status_code == 404
+
+
+def test_exporters_produce_valid_stl_spice_and_kicad() -> None:
+    stl = generate_enclosure_stl(title="CO2 Case", length_mm=80, width_mm=60, height_mm=28, wall_mm=2.0)
+    assert stl.startswith("solid CO2_Case")
+    assert "endsolid CO2_Case" in stl
+    assert stl.count("facet normal") == 60  # 5 box sections * 12 triangles
+
+    bp = client.get("/api/templates/co2-monitor").json()["blueprint"]
+    cir = generate_spice_netlist(bp, supply_voltage_v=5.0)
+    assert "V_SUPPLY VCC 0 DC 5.000" in cir
+    assert ".end" in cir
+
+    net = generate_kicad_netlist(bp)
+    assert '(export (version "E")' in net
+    assert "(components" in net
+    assert "(nets" in net
+
+
+def test_compiler_endpoint_and_sanitization(monkeypatch: Any) -> None:
+    safe_ini = _sanitize_platformio_ini(
+        "[env:esp32c3]\nextra_scripts = evil.py\nboard = esp32-c3-devkitm-1\n",
+        "ESP32-C3-DevKitM-1",
+    )
+    assert "extra_scripts" not in safe_ini
+    assert "board = esp32-c3-devkitm-1" in safe_ini
+
+    errs, warns = _parse_gcc_output(
+        "src/main.cpp:14:3: error: 'Wire1' was not declared in this scope\n"
+        "src/main.cpp:20:5: warning: unused variable 'x'\n"
+    )
+    assert len(errs) == 1 and errs[0]["line"] == 14
+    assert len(warns) == 1 and warns[0]["line"] == 20
+
+    # Mock shutil.which so unit tests verify the API contract without downloading 650MB+ PlatformIO toolchains
+    monkeypatch.setattr("app.compiler.shutil.which", lambda _: None)
+    res = client.post(
+        "/api/firmware/compile",
+        json={"code": "void setup() { Serial.begin(115200); } void loop() {}", "target_board": "ESP32-C3-DevKitM-1"},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert "static_audit" in body
+    assert body["compiler"]["available"] is False
+    direct = compile_with_platformio(
+        target_board="ESP32-C3-DevKitM-1",
+        firmware_code="void setup() {} void loop() {}",
+    )
+    assert direct["available"] is False
