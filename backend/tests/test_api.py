@@ -27,6 +27,17 @@ def test_health_and_catalog() -> None:
     assert "db" in data
     assert "compiler" in data
 
+    preflight = client.options(
+        "/api/models",
+        headers={
+            "Origin": "https://ai-eco-xi.vercel.app",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "content-type,x-nvidia-api-key",
+        },
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers.get("access-control-allow-origin") == "https://ai-eco-xi.vercel.app"
+
     comp = client.get("/api/components/scd41-co2-sensor")
     assert comp.status_code == 200
     assert comp.json()["i2c_address"] == "0x62"

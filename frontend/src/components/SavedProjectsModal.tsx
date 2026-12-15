@@ -42,7 +42,7 @@ export function SavedProjectsModal({
       setProjects(prj);
       setDatasheets(docs);
     } catch {
-      setErrorMsg('Start the FastAPI backend (port 8000) to persist projects & PDF datasheets.');
+      setErrorMsg('Could not reach backend API — verify backend server is live and CORS allows this site origin.');
     }
   };
 
@@ -145,8 +145,35 @@ export function SavedProjectsModal({
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Projects & PDF Datasheets">
-      <div className="modal-card" style={{ maxWidth: 740, maxHeight: '88vh', overflowY: 'auto' }}>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Projects & PDF Datasheets"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 100,
+        background: 'rgba(17, 16, 15, 0.56)',
+        backdropFilter: 'blur(6px)',
+        display: 'grid',
+        placeItems: 'center',
+        padding: '1.25rem',
+      }}
+      onClick={onClose}
+    >
+      <div
+        style={{
+          width: 'min(100%, 740px)',
+          background: 'var(--bp-paper, #fbfbf9)',
+          border: '1px solid var(--bp-border, rgba(28,28,28,0.14))',
+          borderRadius: '26px',
+          padding: '1.7rem',
+          boxShadow: '0 30px 90px rgba(0,0,0,0.28)',
+          maxHeight: '88vh',
+          overflowY: 'auto',
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <Database size={20} color="#0b5fff" />
