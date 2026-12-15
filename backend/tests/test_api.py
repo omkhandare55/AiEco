@@ -8,7 +8,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from app.compiler import _parse_gcc_output, _sanitize_platformio_ini, compile_with_platformio
-from app.database import configure_database
+from app.database import _normalize_db_url, configure_database
 from app.exporters import generate_enclosure_stl, generate_kicad_netlist, generate_spice_netlist
 from app.main import app
 from app.physics_verifier import run_physics_analyses, verify_firmware_static
@@ -92,6 +92,13 @@ def test_build_test_repair_loop_heals_broken_firmware_and_logs_finetune() -> Non
 
 
 def test_projects_crud_persistence(tmp_path: Path) -> None:
+    pooled = _normalize_db_url(
+        "postgresql://user:pass@ep-demo-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+    )
+    assert pooled.startswith("postgresql+psycopg://")
+    assert "sslmode=require" in pooled
+    assert "channel_binding" not in pooled
+
     test_db = f"sqlite:///{(tmp_path / 'test_projects.db').as_posix()}"
     configure_database(test_db)
 

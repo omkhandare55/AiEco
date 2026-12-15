@@ -8,6 +8,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from sqlalchemy import (
     Boolean,
@@ -33,9 +34,17 @@ def _normalize_db_url(raw_url: str | None) -> str:
         return f"sqlite:///{default_sqlite}"
     url = raw_url.strip()
     if url.startswith("postgres://"):
-        return "postgresql+psycopg://" + url[len("postgres://") :]
-    if url.startswith("postgresql://") and "+psycopg" not in url:
-        return "postgresql+psycopg://" + url[len("postgresql://") :]
+        url = "postgresql+psycopg://" + url[len("postgres://") :]
+    elif url.startswith("postgresql://") and "+psycopg" not in url:
+        url = "postgresql+psycopg://" + url[len("postgresql://") :]
+
+    # Strip channel_binding on PgBouncer (-pooler) hosts to avoid pooler SCRAM negotiation errors
+    if "-pooler." in url and "channel_binding=" in url:
+        parsed = urlparse(url)
+        filtered_qs = [
+            (k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if k.lower() != "channel_binding"
+        ]
+        url = urlunparse(parsed._replace(query=urlencode(filtered_qs)))
     return url
 
 
@@ -120,7 +129,13 @@ def configure_database(database_url: str | None = None) -> Engine:
     """Configure or reconfigure the active SQLAlchemy engine and initialize tables."""
     global _engine, _SessionLocal, _active_db_url
     url = _normalize_db_url(database_url or os.getenv("DATABASE_URL"))
-    connect_args = {"check_same_thread": False} if url.startswith("sqlite:") else {}
+    if url.startswith("sqlite:"):
+        connect_args: dict[str, Any] = {"check_same_thread": False}
+    else:
+        connect_args = {"connect_timeout": 15}
+        if "-pooler." in url:
+            # Neon PgBouncer transaction pool: disable server-side prepared statements
+            connect_args["prepare_threshold"] = None
     _engine = create_engine(url, connect_args=connect_args, pool_pre_ping=True, future=True)
     _SessionLocal = sessionmaker(bind=_engine, autoflush=False, autocommit=False, expire_on_commit=False)
     _active_db_url = url
