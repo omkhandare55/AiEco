@@ -265,15 +265,41 @@ def verify_firmware_static(
                         "message": "Ensure display.display() is called so pixel writes flush over I2C.",
                     })
 
-    # Check expected pins presence
+    # Check expected pins presence & silicon-level hardware conflicts
     if expected_pins:
         missing_pins = []
+        board_low = target_board.lower()
         for label, pin_val in expected_pins.items():
             # extract digits like GPIO6 -> 6
             num_match = re.search(r"\d+", str(pin_val))
             token = num_match.group(0) if num_match else str(pin_val)
             if token and token not in code and str(pin_val) not in code:
                 missing_pins.append(f"{label}={pin_val}")
+
+            pin_num = int(token) if (num_match and ("gpio" in str(pin_val).lower() or "gp" in str(pin_val).lower() or board_low in ("uno", "esp32-c3-devkitm-1"))) else None
+            lbl_low = label.lower()
+            if "esp32-c3" in board_low and pin_num is not None:
+                if pin_num in (18, 19) and "usb" not in lbl_low:
+                    warnings.append({
+                        "rule": "ESP32C3_USB_PIN_CONFLICT",
+                        "message": f"{label}=GPIO{pin_num} overlaps ESP32-C3 USB-CDC D-/D+; reassign unless USB Serial is disabled.",
+                    })
+                elif 12 <= pin_num <= 17:
+                    errors.append({
+                        "rule": "ESP32C3_FLASH_PIN_HAZARD",
+                        "message": f"{label}=GPIO{pin_num} belongs to internal SPI flash on ESP32-C3FH4 and must not be wired externally.",
+                    })
+                elif pin_num == 9 and "boot" not in lbl_low:
+                    warnings.append({
+                        "rule": "ESP32C3_STRAP_GPIO9",
+                        "message": f"{label}=GPIO9 is the ESP32-C3 boot strapping pin — do not hold LOW at power-on.",
+                    })
+            elif "uno" in board_low and str(pin_val).upper() in ("D0", "D1", "0", "1") and "Serial.begin" in code:
+                warnings.append({
+                    "rule": "UNO_UART_PIN_CONFLICT",
+                    "message": f"{label}={pin_val} shares UART TX/RX with USB Serial; move to D2..D13.",
+                })
+
         if missing_pins:
             warnings.append({
                 "rule": "PIN_MAP_DRIFT",

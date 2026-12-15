@@ -252,3 +252,35 @@ def test_compiler_endpoint_and_sanitization(monkeypatch: Any) -> None:
         firmware_code="void setup() {} void loop() {}",
     )
     assert direct["available"] is False
+
+
+def test_firmware_silicon_pin_conflict_rules() -> None:
+    esp_res = client.post(
+        "/api/firmware/audit",
+        json={
+            "code": "#include <Arduino.h>\n#define PIN_SIG 14\n#define PIN_BTN 9\n#define PIN_USB_CLASH 18\nvoid setup() { Serial.begin(115200); } void loop() {}",
+            "target_board": "ESP32-C3-DevKitM-1",
+            "expected_pins": {"SPI_DATA": "GPIO14", "USER_BTN": "GPIO9", "SENSOR_SIG": "GPIO18"},
+        },
+    )
+    assert esp_res.status_code == 200
+    esp_data = esp_res.json()
+    err_rules = {e["rule"] for e in esp_data["errors"]}
+    warn_rules = {w["rule"] for w in esp_data["warnings"]}
+    assert "ESP32C3_FLASH_PIN_HAZARD" in err_rules
+    assert "ESP32C3_STRAP_GPIO9" in warn_rules
+    assert "ESP32C3_USB_PIN_CONFLICT" in warn_rules
+    assert esp_data["compile_ready"] is False
+
+    uno_res = client.post(
+        "/api/firmware/audit",
+        json={
+            "code": "#include <Arduino.h>\nconst int TRIG_PIN = 1;\nvoid setup() { Serial.begin(9600); pinMode(TRIG_PIN, OUTPUT); } void loop() {}",
+            "target_board": "uno",
+            "expected_pins": {"TRIG": "D1"},
+        },
+    )
+    assert uno_res.status_code == 200
+    uno_warn_rules = {w["rule"] for w in uno_res.json()["warnings"]}
+    assert "UNO_UART_PIN_CONFLICT" in uno_warn_rules
+

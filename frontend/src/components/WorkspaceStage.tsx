@@ -42,8 +42,10 @@ import {
   PhysicsAnalysisCard,
   WorkspaceTabId,
 } from '../types/hardware';
+import { BoardPinoutView } from './BoardPinoutView';
 import { ChatMarkdown } from './ChatMarkdown';
 import { Component3DSimulator } from './Component3DSimulator';
+import { InteractiveRailScope, LiveSerialPlotter } from './RailAndSerialCharts';
 
 interface WebSerialPortLike {
   open: (options: { baudRate: number }) => Promise<void>;
@@ -162,6 +164,9 @@ export function WorkspaceStage({
   const [pcbLayers, setPcbLayers] = useState({ top: true, bottom: true, silk: true });
   const [checkedSafety, setCheckedSafety] = useState<Set<string>>(() => new Set());
   const [wallMm, setWallMm] = useState(bp.enclosure?.wall_mm || 2.0);
+  const [inrPerUsd, setInrPerUsd] = useState(86);
+  const [batteryMah, setBatteryMah] = useState(1200);
+  const [dutyPct, setDutyPct] = useState(35);
   const [printerProfile, setPrinterProfile] = useState(PRINTER_PROFILES[0]);
 
   // Firmware editor + autonomous Build -> Test -> Repair -> Fine-Tune loop state
@@ -565,6 +570,14 @@ export function WorkspaceStage({
   const pinEntries = Object.entries(bp.pins || {});
   const ercCard = build.analyses.find((a) => a.id === 'warnings');
   const supplyCard = build.analyses.find((a) => a.id === 'supply');
+  const currentCard = build.analyses.find((a) => a.id === 'current');
+  const currentMatch = currentCard?.metric.match(/([\d.]+)\s*mA\s*typ\s*\/\s*([\d.]+)\s*mA\s*peak/i);
+  const typMa = currentMatch ? Number(currentMatch[1]) : 120;
+  const peakMa = currentMatch ? Number(currentMatch[2]) : 380;
+  const bomTotalUsd = bp.bom.reduce((sum, item) => sum + (Number(item.unit_cost_usd) || 0) * (Number(item.qty) || 1), 0);
+  const unpricedBomCount = bp.bom.filter((item) => item.unit_cost_usd === undefined || item.unit_cost_usd === null).length;
+  const effectiveAvgMa = Math.max(1, typMa * (dutyPct / 100) + typMa * 0.15 * (1 - dutyPct / 100));
+  const estBatteryHours = (batteryMah / effectiveAvgMa) * 0.85;
 
   return (
     <section id="workbench" className="platform-workflow">
@@ -1037,6 +1050,8 @@ export function WorkspaceStage({
                   </button>
                 </form>
 
+                <LiveSerialPlotter lines={serialLines} isLiveUsb={serialConnected} />
+
                 <div style={{ marginTop: '0.65rem', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
                   <button
                     type="button"
@@ -1163,6 +1178,7 @@ export function WorkspaceStage({
                     </button>
                   ))}
                 </div>
+                <BoardPinoutView mcu={bp.mcu} boardEnv={bp.board_env} pins={bp.pins || {}} />
               </div>
 
               {/* Net Probe & SPICE Operating Point */}
@@ -1187,15 +1203,10 @@ export function WorkspaceStage({
                   </div>
                 </div>
 
-                <div className="mono" style={{ fontSize: '0.68rem', color: '#f39783', fontWeight: 700, marginBottom: '0.45rem' }}>
-                  ILLUSTRATIVE RAIL PROFILE (EXPORT .CIR FOR SPICE)
-                </div>
-                <svg viewBox="0 0 260 110" style={{ width: '100%', background: '#07080a', borderRadius: 10, border: '1px solid #22262c' }}>
-                  <path d="M 10 30 H 65 L 67 60 H 95 L 97 30 H 145 L 147 60 H 175 L 177 30 H 250" fill="none" stroke="#8bffbd" strokeWidth="1.8" />
-                  <path d="M 10 85 H 120 Q 130 92 145 85 H 250" fill="none" stroke="#f1cb58" strokeWidth="1.8" />
-                  <text x="12" y="20" fill="#8bffbd" fontSize="9" fontFamily="monospace">SCL 100kHz Square</text>
-                  <text x="12" y="78" fill="#f1cb58" fontSize="9" fontFamily="monospace">VDD 3.30V (-45mV TX dip)</text>
-                </svg>
+                <InteractiveRailScope
+                  railVoltageV={Number(bp.nets[selectedNetIdx]?.voltage?.match(/\d+(?:\.\d+)?/)?.[0]) || 3.3}
+                  peakCurrentMa={peakMa}
+                />
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginTop: '0.95rem' }}>
                   <button
@@ -1395,6 +1406,81 @@ export function WorkspaceStage({
                       </span>
                     </div>
                   ))}
+                  <div
+                    style={{
+                      marginTop: '0.35rem',
+                      background: '#121419',
+                      border: '1px solid rgba(139,255,189,0.18)',
+                      borderRadius: 12,
+                      padding: '0.75rem 0.85rem',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.55rem' }}>
+                      <div>
+                        <div className="mono" style={{ fontSize: '0.64rem', color: '#8bffbd', fontWeight: 700 }}>
+                          ESTIMATED BOM COST &amp; BATTERY RUNTIME
+                        </div>
+                        <div style={{ fontSize: '0.96rem', fontWeight: 700, color: '#fff', marginTop: 2 }}>
+                          ${bomTotalUsd.toFixed(2)} USD{' '}
+                          <span className="mono" style={{ fontSize: '0.76rem', color: '#f1cb58' }}>
+                            (≈ ₹{Math.round(bomTotalUsd * inrPerUsd).toLocaleString('en-IN')})
+                          </span>
+                        </div>
+                        {unpricedBomCount > 0 && (
+                          <div className="mono" style={{ fontSize: '0.6rem', color: '#a5a7af' }}>
+                            {unpricedBomCount} custom line(s) omit unit_cost_usd; sum shows priced lines only.
+                          </div>
+                        )}
+                      </div>
+                      <label className="mono" style={{ fontSize: '0.64rem', color: '#b4b8c4', display: 'flex', alignItems: 'center', gap: 5 }}>
+                        ₹/USD
+                        <input
+                          type="number"
+                          min={50}
+                          max={150}
+                          value={inrPerUsd}
+                          onChange={(e) => setInrPerUsd(Math.max(1, Number(e.target.value) || 86))}
+                          style={{ width: 52, background: '#1a1d24', color: '#fff', border: '1px solid #2b303a', borderRadius: 6, padding: '0.2rem 0.35rem', fontSize: '0.68rem' }}
+                        />
+                      </label>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '0.65rem', alignItems: 'center', borderTop: '1px solid rgba(255,255,255,0.07)', paddingTop: '0.55rem' }}>
+                      <label className="mono" style={{ fontSize: '0.62rem', color: '#9ea0a8' }}>
+                        LiPo Cell: <strong style={{ color: '#fff' }}>{batteryMah} mAh</strong>
+                        <input
+                          type="range"
+                          min={300}
+                          max={5000}
+                          step={100}
+                          value={batteryMah}
+                          onChange={(e) => setBatteryMah(Number(e.target.value))}
+                          style={{ width: '100%', accentColor: '#8bffbd' }}
+                        />
+                      </label>
+                      <label className="mono" style={{ fontSize: '0.62rem', color: '#9ea0a8' }}>
+                        Active Duty: <strong style={{ color: '#fff' }}>{dutyPct}%</strong>
+                        <input
+                          type="range"
+                          min={5}
+                          max={100}
+                          step={5}
+                          value={dutyPct}
+                          onChange={(e) => setDutyPct(Number(e.target.value))}
+                          style={{ width: '100%', accentColor: '#f1cb58' }}
+                        />
+                      </label>
+                      <div style={{ textAlign: 'right' }}>
+                        <div className="mono" style={{ fontSize: '0.6rem', color: '#9ea0a8' }}>EST. RUNTIME (85% DERATE)</div>
+                        <div className="mono" style={{ fontSize: '0.88rem', fontWeight: 700, color: estBatteryHours >= 12 ? '#8bffbd' : '#f1cb58' }}>
+                          ~{estBatteryHours >= 24 ? `${(estBatteryHours / 24).toFixed(1)} days` : `${estBatteryHours.toFixed(1)} hrs`}
+                        </div>
+                        <div className="mono" style={{ fontSize: '0.58rem', color: '#7d828f' }}>
+                          {effectiveAvgMa.toFixed(0)} mA avg ({typMa} mA typ)
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2247,6 +2333,7 @@ export function WorkspaceStage({
                   'Compute steady-state voltage regulator power dissipation at 5V input.',
                   'How do I wire and calibrate ADS1115 or BME280 safely with ESP32-C3?',
                   'Audit my current main.cpp firmware for pin conflicts or I2C timing bugs.',
+                  'Quiz me for my college hardware Viva: ask me 5 tough questions specifically about this circuit (pins, voltage limits, heat, firmware) and wait for my answers!',
                 ].map((starter) => (
                   <button
                     key={starter}
