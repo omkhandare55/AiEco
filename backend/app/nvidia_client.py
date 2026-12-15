@@ -76,8 +76,22 @@ def resolve_api_key(override_key: str | None = None) -> str:
 _VERIFIED_WORKING_MODEL: str | None = None
 
 
-def _extract_json_block(raw_text: str) -> dict[str, Any] | None:
+def _extract_message_text(payload: dict[str, Any]) -> str:
+    """Safely extract text from OpenAI-compatible NIM payload even when content is JSON null."""
+    msg = (payload.get("choices") or [{}])[0].get("message") or {}
+    content = msg.get("content")
+    if isinstance(content, str) and content.strip():
+        return content.strip()
+    reasoning = msg.get("reasoning_content")
+    if isinstance(reasoning, str) and reasoning.strip():
+        return reasoning.strip()
+    return ""
+
+
+def _extract_json_block(raw_text: str | None) -> dict[str, Any] | None:
     """Robustly parse raw JSON or markdown-fenced JSON from SLM completions."""
+    if not raw_text or not isinstance(raw_text, str):
+        return None
     cleaned = re.sub(r"<think>[\s\S]*?</think>", "", raw_text, flags=re.IGNORECASE).strip()
     if cleaned.startswith("```"):
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
@@ -123,24 +137,25 @@ def _is_chat_candidate_id(model_id: str) -> bool:
 def _score_live_chat_model(model_id: str) -> tuple[int, str]:
     low = model_id.lower()
     score = 0
-    if "instruct" in low or "chat" in low or "reasoning" in low:
-        score += 40
-    if "nemotron" in low:
-        score += 35
-    if "llama-3.3" in low or "llama-4" in low or "llama-3.1" in low or "llama-3.2" in low:
-        score += 30
-    elif "llama" in low:
-        score += 20
+    if "instruct" in low or "chat" in low or "-it" in low or "a3b" in low:
+        score += 42
     if "qwen" in low:
-        score += 28
-    if "mistral-large" in low or "mistral" in low:
+        score += 36
+    if "llama-3.3" in low or "llama-4" in low or "llama-3.1" in low or "llama-3.2" in low:
+        score += 34
+    elif "llama" in low:
         score += 24
-    if "deepseek" in low:
+    if "mistral-large" in low or "mistral" in low:
+        score += 30
+    if "nemotron" in low:
+        score += 28
+    if "gemma" in low or "phi" in low:
         score += 22
-    if "phi" in low or "gemma" in low:
-        score += 18
-    if "omni" in low:
-        score -= 5
+    if "deepseek" in low:
+        score += 20
+    # Reasoning/omni models consume extra internal thinking tokens before content; keep selectable but rank fast models first
+    if "reasoning" in low or "omni" in low:
+        score -= 18
     return (-score, low)
 
 
@@ -322,7 +337,7 @@ async def test_nvidia_chat_model(model: str = DEFAULT_ACTIVE_MODEL, api_key: str
             model=model,
             messages=[{"role": "user", "content": "Reply with exactly: OK"}],
             temperature=0.0,
-            max_tokens=10,
+            max_tokens=256,
             timeout=25.0,
         )
         latency_ms = round((time.perf_counter() - t0) * 1000)
@@ -336,7 +351,16 @@ async def test_nvidia_chat_model(model: str = DEFAULT_ACTIVE_MODEL, api_key: str
                 "error": f"NVIDIA HTTP {resp.status_code}: {resp.text[:240]}",
             }
         data = resp.json()
-        sample = ((data.get("choices") or [{}])[0].get("message") or {}).get("content", "").strip()
+        sample = _extract_message_text(data)
+        if not sample:
+            return {
+                "ok": False,
+                "requested_model": model,
+                "active_model": active_model,
+                "http_status": 502,
+                "latency_ms": latency_ms,
+                "error": "Model returned empty content (try selecting a non-reasoning instruct model).",
+            }
         return {
             "ok": True,
             "requested_model": model,
@@ -426,7 +450,7 @@ async def chat_with_nvidia_slm(
             }
 
         payload = resp.json()
-        raw_reply = ((payload.get("choices") or [{}])[0].get("message") or {}).get("content", "").strip()
+        raw_reply = _extract_message_text(payload)
         reply_text = re.sub(r"<think>[\s\S]*?</think>", "", raw_reply, flags=re.IGNORECASE).strip() or raw_reply
         if not reply_text:
             return {
@@ -516,8 +540,8 @@ OUTPUT SCHEMA (return single valid JSON object only):
                 {"role": "user", "content": user_message},
             ],
             temperature=0.2,
-            max_tokens=2200,
-            timeout=45.0,
+            max_tokens=4096,
+            timeout=50.0,
         )
 
         if resp.status_code != 200:
@@ -533,7 +557,7 @@ OUTPUT SCHEMA (return single valid JSON object only):
             }
 
         completion = resp.json()
-        content = completion["choices"][0]["message"]["content"]
+        content = _extract_message_text(completion)
         parsed = _extract_json_block(content)
 
         if not parsed:
@@ -621,13 +645,13 @@ Return ONLY the complete corrected C++ source code inside ```cpp ... ```."""
                 {"role": "user", "content": repair_prompt},
             ],
             temperature=0.1,
-            max_tokens=1800,
-            timeout=40.0,
+            max_tokens=3200,
+            timeout=45.0,
         )
         if resp.status_code != 200:
             return {"fixed": False, "code": code, "message": f"NVIDIA HTTP {resp.status_code}: {resp.text[:200]}"}
 
-        content = resp.json()["choices"][0]["message"]["content"]
+        content = _extract_message_text(resp.json())
         match = re.search(r"```(?:cpp|c\+\+|c)?\s*([\s\S]*?)```", content)
         repaired = match.group(1).strip() if match else content.strip()
         return {"fixed": True, "code": repaired, "message": f"Patched cleanly with {active_model}."}

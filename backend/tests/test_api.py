@@ -60,8 +60,15 @@ def test_health_and_catalog() -> None:
 
 
 def test_chat_refuses_cleanly_without_key(monkeypatch: Any) -> None:
-    from app.nvidia_client import _is_chat_candidate_id, _rank_live_chat_candidates
+    from app.nvidia_client import (
+        _extract_json_block,
+        _extract_message_text,
+        _is_chat_candidate_id,
+        _rank_live_chat_candidates,
+    )
 
+    assert _extract_message_text({"choices": [{"message": {"content": None, "reasoning_content": '{"title": "Node"}'}}]}) == '{"title": "Node"}'
+    assert _extract_json_block(None) is None
     assert _is_chat_candidate_id("bigcode/starcoder2-15b") is False
     assert _is_chat_candidate_id("mistralai/mistral-large-4-1t-a52b") is True
     ranked = _rank_live_chat_candidates(
