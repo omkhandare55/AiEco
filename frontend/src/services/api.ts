@@ -7,12 +7,15 @@ import {
 } from '../data/fallbackData';
 import {
   BomItem,
+  ChatApiResponse,
+  ChatMessage,
   CompilerResult,
   ComponentDetail,
   DatasheetDocMeta,
   DeviceBlueprint,
   FirmwareAudit,
   GenerateBuildResponse,
+  ModelTestResponse,
   NvidiaModelOption,
   SavedProjectFull,
   SavedProjectSummary,
@@ -208,7 +211,7 @@ export async function runBuildTestRepairLoop(params: {
       body: JSON.stringify({
         prompt: params.prompt,
         model: params.model,
-        repair_model: params.repairModel || 'qwen/qwen2.5-coder-32b-instruct',
+        repair_model: params.repairModel || 'meta/llama-3.3-70b-instruct',
         max_rounds: params.maxRounds || 3,
         template_hint: params.templateHint || null,
         initial_code: params.initialCode || null,
@@ -272,10 +275,50 @@ export async function fetchNvidiaModelsStatus(): Promise<{
       curated_models: CURATED_MODELS,
       live_model_count: 0,
       error: hasKey
-        ? 'Backend server not running on port 8000 — start uvicorn to query live NVIDIA NIM models.'
+        ? 'Backend API unreachable — check FastAPI server & CORS.'
         : 'Add your NVIDIA API Key to enable live inference.',
     };
   }
+}
+
+export async function testNvidiaChatModel(model: string): Promise<ModelTestResponse> {
+  const res = await fetch(apiUrl('/api/models/test'), {
+    method: 'POST',
+    headers: buildHeaders(),
+    body: JSON.stringify({ model }),
+  });
+  if (!res.ok) {
+    throw new Error(`Probe endpoint HTTP ${res.status}`);
+  }
+  return await res.json();
+}
+
+export async function sendCopilotChat(params: {
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  model: string;
+  blueprint?: DeviceBlueprint | null;
+  useRag?: boolean;
+}): Promise<ChatApiResponse> {
+  const res = await fetch(apiUrl('/api/chat'), {
+    method: 'POST',
+    headers: buildHeaders(),
+    body: JSON.stringify({
+      messages: params.messages,
+      model: params.model,
+      blueprint: params.blueprint || null,
+      use_rag: params.useRag ?? true,
+    }),
+  });
+  if (!res.ok) {
+    return {
+      ok: false,
+      live_inference: false,
+      model: params.model,
+      http_status: res.status,
+      error: `Backend /api/chat returned HTTP ${res.status}.`,
+    };
+  }
+  return await res.json();
 }
 
 export async function fetchComponents(category?: string, q?: string): Promise<{

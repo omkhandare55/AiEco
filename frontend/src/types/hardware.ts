@@ -80,6 +80,7 @@ export interface SlmMeta {
   provider: string;
   model: string;
   live_inference: boolean;
+  http_status?: number;
   reason?: string;
   rag_chunks_used?: number;
   usage?: {
@@ -224,6 +225,7 @@ export interface ComponentDetail {
   common_mistakes: ComponentMistake[];
   faqs: ComponentFaq[];
   related_slugs: string[];
+  datasheet_url?: string;
 }
 
 export interface NvidiaModelOption {
@@ -233,10 +235,40 @@ export interface NvidiaModelOption {
   best_for: string;
 }
 
+export interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  model?: string;
+  rag_context?: string[];
+  total_tokens?: number;
+}
+
+export interface ChatApiResponse {
+  ok: boolean;
+  live_inference: boolean;
+  model: string;
+  http_status?: number | null;
+  reply?: string | null;
+  error?: string | null;
+  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+  rag_context?: string[];
+}
+
+export interface ModelTestResponse {
+  ok: boolean;
+  requested_model: string;
+  active_model: string;
+  http_status?: number | null;
+  latency_ms: number;
+  sample_reply?: string;
+  error?: string;
+}
+
 export type WorkspaceTabId =
   | 'prototype'
   | 'schematic'
   | 'pcb'
   | 'enclosure'
   | 'firmware'
-  | 'analyses';
+  | 'analyses'
+  | 'chat';

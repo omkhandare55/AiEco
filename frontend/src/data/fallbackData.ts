@@ -7,40 +7,34 @@ import {
 
 export const CURATED_MODELS: NvidiaModelOption[] = [
   {
-    id: 'meta/llama-3.1-8b-instruct',
-    label: 'Llama 3.1 8B Instruct (Fast SLM)',
-    tier: 'SLM • Fast',
-    best_for: 'Fast schematic JSON synthesis, BOM extraction & interactive iteration',
+    id: 'meta/llama-3.3-70b-instruct',
+    label: 'Llama 3.3 70B Instruct (Recommended Live)',
+    tier: 'NIM • General + Hardware',
+    best_for: 'Reliable schematic JSON, datasheet Q&A & firmware synthesis',
   },
   {
-    id: 'qwen/qwen2.5-coder-32b-instruct',
-    label: 'Qwen 2.5 Coder 32B Instruct (Firmware Specialist)',
-    tier: 'Coder • High Precision',
-    best_for: 'Multi-peripheral PlatformIO C++/HAL firmware & register drivers',
+    id: 'qwen/qwen3-coder-480b-a35b-instruct',
+    label: 'Qwen 3 Coder 480B A35B (Firmware Coder)',
+    tier: 'MoE Coder',
+    best_for: 'Complex PlatformIO C++/HAL, RTOS & register drivers',
+  },
+  {
+    id: 'deepseek-ai/deepseek-r1',
+    label: 'DeepSeek R1 (Circuit Reasoning)',
+    tier: 'Reasoning',
+    best_for: 'Step-by-step circuit analysis, power budgets & debugging',
+  },
+  {
+    id: 'nvidia/llama-3.1-nemotron-70b-instruct',
+    label: 'NVIDIA Nemotron 70B Instruct',
+    tier: 'NVIDIA Tuned',
+    best_for: 'Structured technical specs & datasheet verification',
   },
   {
     id: 'meta/llama-3.2-3b-instruct',
     label: 'Llama 3.2 3B Instruct (Edge SLM)',
-    tier: 'SLM • Ultra-Light',
-    best_for: 'Compact low-latency SLM baseline & LoRA parity evaluation',
-  },
-  {
-    id: 'microsoft/phi-4-mini-instruct',
-    label: 'Phi-4 Mini Instruct (Reasoning SLM)',
     tier: 'SLM • Compact',
-    best_for: 'Pin constraint verification & ERC math reasoning',
-  },
-  {
-    id: 'qwen/qwen3-coder-480b-a35b-instruct',
-    label: 'Qwen 3 Coder 480B A35B (Complex Synthesis)',
-    tier: 'MoE Coder',
-    best_for: 'Complex multi-bus RTOS / DMA firmware generation',
-  },
-  {
-    id: 'meta/llama-3.3-70b-instruct',
-    label: 'Llama 3.3 70B Instruct',
-    tier: 'Reference LLM',
-    best_for: 'System architecture cross-verification',
+    best_for: 'Compact 3B baseline & edge inference comparisons',
   },
 ];
 

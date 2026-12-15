@@ -79,6 +79,16 @@ export function ComponentDetailPage({ onLoadPromptIntoStudio }: ComponentDetailP
             <a href="#code" className="btn-secondary-pill">
               Jump to verified code
             </a>
+            {comp.datasheet_url && (
+              <a
+                href={comp.datasheet_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-secondary-pill"
+              >
+                Official Datasheet ↗
+              </a>
+            )}
           </div>
         </div>
 

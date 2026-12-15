@@ -41,6 +41,7 @@ export function Navbar({
     { to: '/mechanical', label: 'Mechanical design' },
     { to: '/build', label: 'Firmware' },
     { to: '/simulate', label: '3D simulator' },
+    { to: '/chat', label: 'AI Chat' },
     { to: '/components', label: 'Components' },
   ];
 

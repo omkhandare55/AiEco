@@ -28,6 +28,7 @@ function RouteTabSync({ onSyncTab }: { onSyncTab: (tab: WorkspaceTabId) => void 
     else if (pathname === '/build') onSyncTab('firmware');
     else if (pathname === '/simulate') onSyncTab('prototype');
     else if (pathname === '/perfboard-layout') onSyncTab('pcb');
+    else if (pathname === '/chat') onSyncTab('chat');
   }, [pathname, onSyncTab]);
 
   return null;
@@ -35,7 +36,7 @@ function RouteTabSync({ onSyncTab }: { onSyncTab: (tab: WorkspaceTabId) => void 
 
 export default function App() {
   const [prompt, setPrompt] = useState(HERO_EXAMPLE_PROMPTS[0].prompt);
-  const [selectedModel, setSelectedModel] = useState('meta/llama-3.1-8b-instruct');
+  const [selectedModel, setSelectedModel] = useState('meta/llama-3.3-70b-instruct');
   const [templates, setTemplates] = useState<TemplateGalleryItem[]>(TEMPLATE_GALLERY);
   const [build, setBuild] = useState<GenerateBuildResponse>(FALLBACK_BUILD_RESPONSE);
   const [activeTab, setActiveTab] = useState<WorkspaceTabId>('prototype');
@@ -60,7 +61,7 @@ export default function App() {
     const res = await runBuildTestRepairLoop({
       prompt: promptText,
       model: modelToUse,
-      repairModel: 'qwen/qwen2.5-coder-32b-instruct',
+      repairModel: modelToUse,
       maxRounds: 3,
       templateHint,
       saveForFinetune: true,
@@ -198,6 +199,22 @@ export default function App() {
           element={
             <SpecialtyPage
               mode="perfboard-layout"
+              build={build}
+              activeTab={activeTab}
+              onTabChange={setActiveTab}
+              selectedModel={selectedModel}
+              onSelectModel={setSelectedModel}
+              isGenerating={isGenerating}
+              onGenerateBuild={handleGenerateBuild}
+              onOpenKeyModal={() => setKeyModalOpen(true)}
+            />
+          }
+        />
+        <Route
+          path="/chat"
+          element={
+            <SpecialtyPage
+              mode="build"
               build={build}
               activeTab={activeTab}
               onTabChange={setActiveTab}

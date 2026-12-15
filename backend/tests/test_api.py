@@ -42,6 +42,40 @@ def test_health_and_catalog() -> None:
     assert comp.status_code == 200
     assert comp.json()["i2c_address"] == "0x62"
 
+    # Verify newly added real EE student-lab components & 5V logic warning detection
+    assert client.get("/api/components").json()["count"] >= 26
+    ads = client.get("/api/components/ads1115-adc")
+    assert ads.status_code == 200 and ads.json()["i2c_address"] == "0x48"
+    bme = client.get("/api/components/bme280-env-sensor")
+    assert bme.status_code == 200 and "bosch-sensortec.com" in bme.json()["datasheet_url"]
+    ne = client.get("/api/components/ne555-timer")
+    assert ne.status_code == 200 and "ne555.pdf" in ne.json()["datasheet_url"]
+
+    hcsr_analyses = run_physics_analyses(
+        [{"slug": "esp32-c3-supermini", "part_number": "ESP32-C3FH4"}, {"slug": "hc-sr04-ultrasonic", "part_number": "HC-SR04"}],
+        logic_voltage_v=3.3,
+    )
+    supply_card = next(c for c in hcsr_analyses if c["id"] == "supply")
+    assert supply_card["status"] == "WARN"
+
+
+def test_chat_refuses_cleanly_without_key(monkeypatch: Any) -> None:
+    monkeypatch.setenv("NVIDIA_API_KEY", "")
+    res = client.post(
+        "/api/chat",
+        json={"messages": [{"role": "user", "content": "What I2C address does ADS1115 use?"}], "use_rag": True},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is False
+    assert body["live_inference"] is False
+    assert body["reply"] is None
+    assert len(body["rag_context"]) >= 1
+
+    probe = client.post("/api/models/test", json={"model": "meta/llama-3.3-70b-instruct"})
+    assert probe.status_code == 200
+    assert probe.json()["ok"] is False
+
 
 def test_rag_retrieval_finds_co2_parts() -> None:
     hits = retrieve_relevant_components("ESP32-C3 CO2 monitor with SCD41, SHT40, and SSD1306 OLED", top_k=5)
@@ -70,10 +104,11 @@ def test_firmware_verifier_catches_missing_setup_and_brace() -> None:
     assert "MISSING_SERIAL_BEGIN" in rules
 
 
-def test_generate_endpoint_grounded_fallback_without_key() -> None:
+def test_generate_endpoint_grounded_fallback_without_key(monkeypatch: Any) -> None:
+    monkeypatch.setenv("NVIDIA_API_KEY", "")
     res = client.post(
         "/api/generate",
-        json={"prompt": "Build an ESP32-C3 CO2 monitor with SCD41 and OLED", "model": "meta/llama-3.1-8b-instruct"},
+        json={"prompt": "Build an ESP32-C3 CO2 monitor with SCD41 and OLED", "model": "meta/llama-3.3-70b-instruct"},
     )
     assert res.status_code == 200
     body = res.json()
@@ -82,7 +117,8 @@ def test_generate_endpoint_grounded_fallback_without_key() -> None:
     assert len(body["analyses"]) == 5
 
 
-def test_build_test_repair_loop_heals_broken_firmware_and_logs_finetune() -> None:
+def test_build_test_repair_loop_heals_broken_firmware_and_logs_finetune(monkeypatch: Any) -> None:
+    monkeypatch.setenv("NVIDIA_API_KEY", "")
     broken_sketch = 'void setup() { Wire.begin(); Serial.println("boot");'
     res = client.post(
         "/api/loop",

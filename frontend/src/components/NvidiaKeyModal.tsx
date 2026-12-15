@@ -1,7 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckCircle2, Cpu, KeyRound, RefreshCw, Sparkles, X } from 'lucide-react';
 import { CURATED_MODELS } from '../data/fallbackData';
-import { fetchNvidiaModelsStatus, getSavedNvidiaKey, setSavedNvidiaKey } from '../services/api';
+import {
+  fetchNvidiaModelsStatus,
+  getSavedNvidiaKey,
+  setSavedNvidiaKey,
+  testNvidiaChatModel,
+} from '../services/api';
 import { NvidiaModelOption } from '../types/hardware';
 
 interface NvidiaKeyModalProps {
@@ -23,27 +28,48 @@ export function NvidiaKeyModal({
   const [testing, setTesting] = useState(false);
   const [models, setModels] = useState<NvidiaModelOption[]>(CURATED_MODELS);
   const [statusNote, setStatusNote] = useState<string>(
-    'Session keys stay in browser sessionStorage and proxy cleanly to https://integrate.api.nvidia.com/v1 via your local backend.',
+    'Session keys stay in browser sessionStorage and send cleanly to your FastAPI backend via X-NVIDIA-API-Key.',
   );
   const [liveCount, setLiveCount] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    fetchNvidiaModelsStatus().then((res) => {
+      if (res.curated_models?.length) setModels(res.curated_models);
+      setLiveCount(res.live_model_count);
+    });
+  }, [open]);
 
   if (!open) return null;
 
   const handleSaveAndTest = async () => {
     setSavedNvidiaKey(apiKeyInput);
     setTesting(true);
+    setStatusNote('Probing /api/models and sending a real /chat/completions check...');
     const res = await fetchNvidiaModelsStatus();
-    setTesting(false);
-    setModels(res.curated_models || CURATED_MODELS);
+    if (res.curated_models?.length) setModels(res.curated_models);
     setLiveCount(res.live_model_count);
-    onStatusUpdated(res.has_api_key, res.live_connected);
-    if (res.live_connected) {
-      setStatusNote(`Connected to NVIDIA NIM (${res.live_model_count} live catalog models discovered).`);
-    } else if (res.error) {
-      setStatusNote(res.error);
-    } else {
-      setStatusNote('Key saved for this browser session.');
+
+    let chatLive = false;
+    let probeMsg = res.error || '';
+    try {
+      const probe = await testNvidiaChatModel(selectedModel);
+      chatLive = probe.ok;
+      if (probe.ok) {
+        if (probe.active_model && probe.active_model !== selectedModel) {
+          onSelectModel(probe.active_model);
+        }
+        probeMsg = `Real chat inference verified on ${probe.active_model} (${probe.latency_ms} ms, HTTP 200).`;
+      } else {
+        probeMsg = probe.error || 'Real chat probe failed.';
+      }
+    } catch (err) {
+      probeMsg = err instanceof Error ? err.message : 'Backend /api/models/test unreachable.';
     }
+
+    setTesting(false);
+    onStatusUpdated(res.has_api_key, chatLive);
+    setStatusNote(probeMsg || 'Key saved for this browser session.');
   };
 
   return (

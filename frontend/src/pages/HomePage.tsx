@@ -28,7 +28,7 @@ const FAQS = [
   },
   {
     q: 'Which open-source models work with my NVIDIA API key?',
-    a: 'Any OpenAI-compatible model hosted at https://integrate.api.nvidia.com/v1 works out of the box. Our curated selector highlights fast SLMs (meta/llama-3.1-8b-instruct, meta/llama-3.2-3b-instruct, microsoft/phi-4-mini-instruct) alongside specialized code models (qwen/qwen2.5-coder-32b-instruct).',
+    a: 'Active OpenAI-compatible models hosted at https://integrate.api.nvidia.com/v1 are fetched dynamically via /api/models — defaulting to meta/llama-3.3-70b-instruct alongside Qwen 3 Coder, DeepSeek R1, and Nemotron.',
   },
   {
     q: 'Can I fine-tune my own embedded firmware SLM on this hardware corpus?',
@@ -39,8 +39,8 @@ const FAQS = [
     a: 'Instead of letting an LLM guess safety numbers, backend/app/physics_verifier.py computes LDO/MOSFET junction rise from datasheet RθJA and bus drop, compares peak TX/sensor bursts against regulator limits, verifies 3.3V vs 5V logic compatibility, and surfaces ERC pull-up/CC-resistor advisories.',
   },
   {
-    q: 'What happens if I want to edit the C++ code or flash over USB?',
-    a: 'In Workspace tab 05 Firmware, you can edit src/main.cpp directly, run Verify Pins or SLM Auto-Fix with NVIDIA NIM, download platformio.ini + main.cpp, or connect to a physical board using the browser Web Serial API.',
+    q: 'What happens if I want to edit the C++ code or connect over USB?',
+    a: 'In Workspace tab 05 Firmware, you can edit src/main.cpp directly, run Verify Pins, SLM Auto-Fix, or Real Compile (PlatformIO CLI locally), download platformio.ini + main.cpp, or stream live 115200-baud UART TX/RX in Chrome/Edge via Web Serial.',
   },
 ];
 
@@ -159,21 +159,21 @@ export function HomePage({
           </div>
         </form>
 
-        {/* Credibility Strip */}
+        {/* Credibility Strip — Honest Engineering Capabilities */}
         <div className="hero-credibility">
           <div className="hero-credibility-proof">
-            <strong>350K+</strong>
-            <span>hardware builders &amp; embedded engineers shipping verified boards</span>
+            <strong>27+ Parts</strong>
+            <span>verified datasheet specs + custom PDF ingestion &amp; Neon DB</span>
           </div>
           <div>
-            <span className="hero-credibility-rail-label">TARGET HARDWARE &amp; SILICON ECOSYSTEMS</span>
+            <span className="hero-credibility-rail-label">SUPPORTED EMBEDDED ECOSYSTEMS</span>
             <ul className="hero-credibility-makers">
-              <li>Arduino</li>
-              <li>Espressif</li>
-              <li>Raspberry Pi</li>
+              <li>Arduino / AVR</li>
+              <li>Espressif ESP32</li>
+              <li>Raspberry Pi Pico</li>
               <li>STMicroelectronics</li>
-              <li>Nordic</li>
-              <li>NXP</li>
+              <li>TI Power &amp; ADC</li>
+              <li>Bosch / Sensirion</li>
             </ul>
           </div>
         </div>
@@ -244,29 +244,27 @@ export function HomePage({
         onOpenKeyModal={onOpenKeyModal}
       />
 
-      {/* ================= MANUFACTURERS & EDA ECOSYSTEM ================= */}
+      {/* ================= REAL IMPLEMENTED EXPORTS & TOOLS ================= */}
       <section className="ecosystem-strip">
         <div className="ecosystem-box">
           <div>
-            <span className="ecosystem-group-label">FABRICATE &amp; ASSEMBLE DIRECTLY WITH</span>
+            <span className="ecosystem-group-label">LAB WORKFLOWS &amp; INTERFACES SUPPORTED TODAY</span>
             <div className="ecosystem-logos">
-              <span>JLCPCB</span>
-              <span>PCBWay</span>
-              <span>MacroFab</span>
-              <span>Sierra Circuits</span>
-              <span>Protolabs</span>
-              <span>Xometry</span>
-              <span>Polycase</span>
+              <span>NVIDIA NIM Chat &amp; SLM</span>
+              <span>PDF Datasheet RAG</span>
+              <span>PostgreSQL / SQLite Save</span>
+              <span>PlatformIO Compiler</span>
+              <span>Web Serial 115200</span>
             </div>
           </div>
           <div>
-            <span className="ecosystem-group-label">EDA &amp; EMBEDDED TOOLCHAIN EXPORTS</span>
+            <span className="ecosystem-group-label">REAL DOWNLOADABLE ENGINEERING OUTPUTS</span>
             <div className="ecosystem-logos">
-              <span className="eda-pill">KiCad Netlist</span>
-              <span className="eda-pill">Altium Designer</span>
-              <span className="eda-pill">EasyEDA</span>
-              <span className="eda-pill">Gerber RS-274X + CPL</span>
-              <span className="eda-pill">PlatformIO C++</span>
+              <span className="eda-pill">KiCad Netlist (.net)</span>
+              <span className="eda-pill">SPICE Netlist (.cir)</span>
+              <span className="eda-pill">BOM Spreadsheet (.csv)</span>
+              <span className="eda-pill">3D Printable Case (.stl)</span>
+              <span className="eda-pill">PlatformIO (.cpp / .ini)</span>
             </div>
           </div>
         </div>

@@ -9,6 +9,7 @@ import {
   Download,
   FileSpreadsheet,
   Layers,
+  MessageSquare,
   Play,
   RefreshCw,
   Save,
@@ -26,9 +27,11 @@ import {
   exportSchematicFile,
   runBuildTestRepairLoop,
   saveProjectToDb,
+  sendCopilotChat,
   verifyFirmwareCode,
 } from '../services/api';
 import {
+  ChatMessage,
   CompilerResult,
   GenerateBuildResponse,
   LoopRound,
@@ -94,9 +97,16 @@ const TABS: Array<{ id: WorkspaceTabId; label: string; headline: string; desc: s
   {
     id: 'analyses',
     label: '06 Analyses',
-    headline: 'Thermal, current & ERC ledger',
-    desc: 'Stress-test ambient temperature and check five deterministic physics safety rails.',
+    headline: 'First-order thermal, current & ERC audit',
+    desc: 'Stress-test ambient temperature and check deterministic BOM voltage/current limits.',
     tone: 'tone-mint',
+  },
+  {
+    id: 'chat',
+    label: '07 AI Chat',
+    headline: 'Real NVIDIA NIM + datasheet RAG engineering copilot',
+    desc: 'Ask circuit, pinout, math, and firmware debugging questions directly against live AI & indexed PDFs.',
+    tone: 'tone-blue',
   },
 ];
 
@@ -125,13 +135,19 @@ export function WorkspaceStage({
   const [dragging, setDragging] = useState(false);
   const [dragOrigin, setDragOrigin] = useState({ x: 0, y: 0 });
   const [poweredOn, setPoweredOn] = useState(true);
-  const [liveValue, setLiveValue] = useState(421);
   const [serialLines, setSerialLines] = useState<string[]>(bp.telemetry || []);
   const [simTargetPart, setSimTargetPart] = useState<string>('device');
 
   const handleComponentTelemetry = useCallback((line: string) => {
     setSerialLines((prev) => [...prev.slice(-6), line]);
   }, []);
+
+  // Live Engineering AI Copilot Chat state
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [chatUseRag, setChatUseRag] = useState(true);
 
   // Schematic / PCB / Enclosure interactive controls
   const [selectedNetIdx, setSelectedNetIdx] = useState(0);
@@ -147,7 +163,7 @@ export function WorkspaceStage({
   const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
   const [loopHistory, setLoopHistory] = useState<LoopRound[]>(build.loop_history || []);
   const [loopRunning, setLoopRunning] = useState(false);
-  const [repairModel, setRepairModel] = useState('qwen/qwen2.5-coder-32b-instruct');
+  const [repairModel, setRepairModel] = useState('meta/llama-3.3-70b-instruct');
   const [maxRounds, setMaxRounds] = useState(3);
   const [saveForFinetune, setSaveForFinetune] = useState(true);
   const [useRealCompiler, setUseRealCompiler] = useState(false);
@@ -183,15 +199,6 @@ export function WorkspaceStage({
       serialPortRef.current?.close().catch(() => {});
     };
   }, []);
-
-  // Subtle live simulated telemetry tick in Prototype mode
-  useEffect(() => {
-    if (!poweredOn) return;
-    const timer = window.setInterval(() => {
-      setLiveValue((v) => v + (Math.random() > 0.5 ? 2 : -2));
-    }, 2200);
-    return () => window.clearInterval(timer);
-  }, [poweredOn]);
 
   const currentTabMeta = TABS.find((t) => t.id === activeTab) || TABS[0];
 
@@ -435,22 +442,66 @@ export function WorkspaceStage({
     }
   };
 
-  // Recompute dynamic thermal card cleanly based on ambientC slider
+  const handleSendChat = async (questionOverride?: string) => {
+    const q = (questionOverride ?? chatInput).trim();
+    if (!q || chatLoading) return;
+    const nextHistory: ChatMessage[] = [...chatMessages, { role: 'user', content: q }];
+    setChatMessages(nextHistory);
+    if (!questionOverride) setChatInput('');
+    setChatLoading(true);
+    setChatError(null);
+    try {
+      const res = await sendCopilotChat({
+        messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
+        model: selectedModel,
+        blueprint: chatUseRag ? { ...bp, firmware_code: editedCode } : null,
+        useRag: chatUseRag,
+      });
+      if (!res.ok || !res.reply) {
+        setChatError(res.error || `NVIDIA NIM request failed (HTTP ${res.http_status ?? 'error'}).`);
+      } else {
+        setChatMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            content: res.reply || '',
+            model: res.model,
+            rag_context: res.rag_context,
+            total_tokens: res.usage?.total_tokens,
+          },
+        ]);
+      }
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : 'Failed to reach /api/chat backend.');
+    } finally {
+      setChatLoading(false);
+    }
+  };
+
+  // Recompute thermal card directly from backend physics_verifier baseline (no hardcoded delta)
   const computedAnalyses: PhysicsAnalysisCard[] = build.analyses.map((card) => {
     if (card.id !== 'heat') return card;
-    const baseDelta = 32.1;
-    const newTj = Math.round((ambientC + baseDelta) * 10) / 10;
-    const passed = newTj < 110;
+    const match = card.metric.match(/(-?\d+(?:\.\d+)?)°C\s+vs\s+(\d+(?:\.\d+)?)°C/i);
+    if (!match) return card;
+    const baselineTjAt25 = parseFloat(match[1]);
+    const maxJunction = parseFloat(match[2]);
+    const rise = Math.max(0, Math.round((baselineTjAt25 - 25.0) * 10) / 10);
+    const newTj = Math.round((ambientC + rise) * 10) / 10;
+    const margin = Math.round((maxJunction - newTj) * 10) / 10;
+    const passed = newTj < maxJunction - 15.0;
+    const status: 'PASS' | 'WARN' | 'FAIL' = passed ? 'PASS' : newTj < maxJunction ? 'WARN' : 'FAIL';
     return {
       ...card,
-      status: passed ? 'PASS' : 'WARN',
+      status,
       passed,
-      metric: `Junction ${newTj}°C vs 125°C max (${ambientC}°C ambient)`,
-      detail: `Steady-state regulator + passives rise (+${baseDelta}°C) at ${ambientC}°C ambient leaves ${Math.round((125 - newTj) * 10) / 10}°C margin.`,
+      metric: `Junction ${newTj}°C vs ${maxJunction}°C max (${ambientC}°C ambient)`,
+      detail: `BOM-estimated rise (+${rise}°C) at ${ambientC}°C ambient leaves ${margin}°C margin.`,
     };
   });
 
   const pinEntries = Object.entries(bp.pins || {});
+  const ercCard = build.analyses.find((a) => a.id === 'warnings');
+  const supplyCard = build.analyses.find((a) => a.id === 'supply');
 
   return (
     <section id="workbench" className="platform-workflow">
@@ -500,6 +551,24 @@ export function WorkspaceStage({
           </button>
         </div>
       </div>
+
+      {build.slm_meta && !build.slm_meta.live_inference && build.slm_meta.reason && (
+        <div
+          className="mono"
+          style={{
+            marginBottom: '0.9rem',
+            padding: '0.6rem 0.95rem',
+            borderRadius: 12,
+            background: '#fff6e6',
+            border: '1px solid #e6c27a',
+            color: '#734a0a',
+            fontSize: '0.72rem',
+            lineHeight: 1.45,
+          }}
+        >
+          MODEL NOTICE ({build.slm_meta.provider}): {build.slm_meta.reason}
+        </div>
+      )}
 
       {/* Rounded Sticky-Style Workbench Controls Bar */}
       <div className="workflow-controls">
@@ -706,23 +775,29 @@ export function WorkspaceStage({
                             justifyContent: 'space-between',
                           }}
                         >
-                          <span className="mono" style={{ fontSize: '0.58rem', color: '#7ee6ac' }}>
-                            {poweredOn ? `${bp.id.toUpperCase()} // LIVE` : 'DISPLAY OFF'}
+                          <span className="mono" style={{ fontSize: '0.58rem', color: serialConnected ? '#7ee6ac' : '#f1cb58' }}>
+                            {!poweredOn
+                              ? 'DISPLAY OFF'
+                              : serialConnected
+                                ? `${bp.id.toUpperCase()} // LIVE USB`
+                                : `${bp.id.toUpperCase()} // SIM PREVIEW`}
                           </span>
                           {poweredOn ? (
                             <div>
-                              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '1.55rem', fontWeight: 700, color: '#fff' }}>
-                                {bp.id === 'bench-supply' ? '12.00 V' : `${liveValue} ppm`}
+                              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '1.08rem', fontWeight: 700, color: '#fff', lineHeight: 1.25 }}>
+                                {bp.mcu}
                               </div>
-                              <div className="mono" style={{ fontSize: '0.7rem', color: '#9ed2f7', marginTop: 4 }}>
-                                {bp.id === 'bench-supply' ? 'OUT 2.45 A • 29.4W' : 'T: 23.4°C  RH: 46%'}
+                              <div className="mono" style={{ fontSize: '0.68rem', color: '#9ed2f7', marginTop: 5, wordBreak: 'break-word' }}>
+                                {serialConnected && serialLines.length > 0
+                                  ? serialLines[serialLines.length - 1].slice(0, 48)
+                                  : (bp.telemetry?.[0] || bp.subtitle).slice(0, 48)}
                               </div>
                             </div>
                           ) : (
                             <div className="mono" style={{ fontSize: '0.75rem', color: '#45454a' }}>-- NO VBUS --</div>
                           )}
-                          <div className="mono" style={{ fontSize: '0.56rem', color: '#6b6d75' }}>
-                            I2C: 0x3C / 0x62
+                          <div className="mono" style={{ fontSize: '0.56rem', color: '#8a8d96' }}>
+                            {bp.board_env} • {bp.bom.length} BOM parts
                           </div>
                         </div>
 
@@ -815,7 +890,7 @@ export function WorkspaceStage({
                     onClick={() =>
                       setSerialLines((prev) => [
                         ...prev.slice(-6),
-                        `[${new Date().toLocaleTimeString()}] [TELEM] CO2=${liveValue} ppm | SHT40=23.4C / 46% | Status=OK`,
+                        `[${new Date().toLocaleTimeString()}] [SIM PREVIEW] ${bp.telemetry?.[0] || `${bp.mcu} OK (${bp.bom.length} BOM components)`}`,
                       ])
                     }
                     style={{
@@ -932,12 +1007,18 @@ export function WorkspaceStage({
           {activeTab === 'schematic' && (
             <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.4fr) minmax(280px, 0.8fr)', minHeight: 460 }}>
               <div style={{ padding: '1.35rem', background: '#13151a', position: 'relative' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem', gap: '0.5rem', flexWrap: 'wrap' }}>
                   <span className="mono" style={{ fontSize: '0.68rem', color: '#f39783' }}>
-                    SCHEMATIC CAPTURE • CLICK ANY NET BELOW TO PROBE
+                    CONCEPTUAL BLOCK SCHEMATIC • CLICK NET OR EXPORT .NET/.CIR
                   </span>
-                  <span className="mono" style={{ fontSize: '0.68rem', color: '#8bffbd' }}>
-                    ERC: 0 ERRORS
+                  <span
+                    className="mono"
+                    style={{
+                      fontSize: '0.68rem',
+                      color: supplyCard?.status === 'PASS' ? '#8bffbd' : '#ffd479',
+                    }}
+                  >
+                    ERC: {supplyCard?.status || 'CHECK'} • {ercCard?.metric || `${bp.nets.length} NETS`}
                   </span>
                 </div>
 
@@ -950,11 +1031,11 @@ export function WorkspaceStage({
                   </defs>
                   <rect width="680" height="340" fill="url(#schGrid)" />
 
-                  {/* U5 Regulator */}
+                  {/* Power Stage from BOM */}
                   <rect x="34" y="42" width="125" height="92" rx="8" fill="#181b22" stroke="#f1cb58" strokeWidth="1.6" />
-                  <text x="46" y="64" fill="#f1cb58" fontSize="11" fontFamily="monospace" fontWeight="700">U5 REGULATOR</text>
-                  <text x="46" y="82" fill="#e5e5e0" fontSize="10" fontFamily="monospace">VIN 5V → VOUT 3V3</text>
-                  <text x="46" y="102" fill="#8b8e96" fontSize="9" fontFamily="monospace">C1 10uF | 600 mA</text>
+                  <text x="46" y="64" fill="#f1cb58" fontSize="11" fontFamily="monospace" fontWeight="700">POWER STAGE</text>
+                  <text x="46" y="82" fill="#e5e5e0" fontSize="10" fontFamily="monospace">{(bp.bom[4]?.part_number || bp.bom[3]?.part_number || '5V -> 3V3').slice(0, 15)}</text>
+                  <text x="46" y="102" fill="#8b8e96" fontSize="9" fontFamily="monospace">{bp.nets[0]?.voltage || '3.3V'} Rail</text>
 
                   {/* Power & I2C Wires */}
                   <path d="M 159 84 H 240" stroke="#f1cb58" strokeWidth="2.5" />
@@ -1035,7 +1116,7 @@ export function WorkspaceStage({
                 </div>
 
                 <div className="mono" style={{ fontSize: '0.68rem', color: '#f39783', fontWeight: 700, marginBottom: '0.45rem' }}>
-                  TRANSIENT RAIL & I2C WAVEFORM
+                  ILLUSTRATIVE RAIL PROFILE (EXPORT .CIR FOR SPICE)
                 </div>
                 <svg viewBox="0 0 260 110" style={{ width: '100%', background: '#07080a', borderRadius: 10, border: '1px solid #22262c' }}>
                   <path d="M 10 30 H 65 L 67 60 H 95 L 97 30 H 145 L 147 60 H 175 L 177 30 H 250" fill="none" stroke="#8bffbd" strokeWidth="1.8" />
@@ -1119,7 +1200,7 @@ export function WorkspaceStage({
                     ))}
                   </div>
                   <span className="mono" style={{ fontSize: '0.68rem', color: '#8bffbd' }}>
-                    DRC: {bp.pcb.drc_errors} VIOLATIONS • MIN TRACE {bp.pcb.trace_min_mm}mm
+                    CONCEPTUAL 2-LAYER PREVIEW • {bp.pcb.width_mm}×{bp.pcb.height_mm}mm • MIN TRACE {bp.pcb.trace_min_mm}mm
                   </span>
                 </div>
 
@@ -1950,6 +2031,182 @@ export function WorkspaceStage({
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+
+          {/* ================= TAB 7: REAL AI ENGINEERING COPILOT CHAT ================= */}
+          {activeTab === 'chat' && (
+            <div style={{ padding: '1.35rem', background: '#0e1015', color: '#f4f4ef', minHeight: 500, display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+                <div>
+                  <span className="mono" style={{ fontSize: '0.68rem', color: '#8bffbd', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <MessageSquare size={14} /> LIVE NVIDIA NIM + DATASHEET RAG COPILOT CHAT
+                  </span>
+                  <div style={{ fontSize: '0.84rem', color: '#b4b8c2', marginTop: 3 }}>
+                    Connected directly to <code style={{ color: '#fff' }}>/api/chat</code> ({selectedModel}). Returns live model output or honest API errors — zero canned replies.
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+                  <select
+                    aria-label="Chat AI Model"
+                    value={selectedModel}
+                    onChange={(e) => onSelectModel(e.target.value)}
+                    style={{
+                      padding: '0.45rem 0.7rem',
+                      borderRadius: 9,
+                      border: '1px solid #2e323d',
+                      background: '#171921',
+                      color: '#fff',
+                      fontSize: '0.76rem',
+                    }}
+                  >
+                    {CURATED_MODELS.map((m) => (
+                      <option key={m.id} value={m.id}>{m.label}</option>
+                    ))}
+                  </select>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.75rem', color: '#d0d3dc' }}>
+                    <input type="checkbox" checked={chatUseRag} onChange={(e) => setChatUseRag(e.target.checked)} />
+                    <span>Ground on BOM + PDF RAG</span>
+                  </label>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                {[
+                  'Check 3.3V vs 5V logic compatibility & pull-up resistors in my BOM.',
+                  'Compute steady-state voltage regulator power dissipation at 5V input.',
+                  'How do I wire and calibrate ADS1115 or BME280 safely with ESP32-C3?',
+                  'Audit my current main.cpp firmware for pin conflicts or I2C timing bugs.',
+                ].map((starter) => (
+                  <button
+                    key={starter}
+                    type="button"
+                    disabled={chatLoading}
+                    onClick={() => handleSendChat(starter)}
+                    style={{
+                      background: '#181b24',
+                      color: '#cfe0ff',
+                      border: '1px solid #2b3344',
+                      borderRadius: 999,
+                      padding: '0.32rem 0.75rem',
+                      fontSize: '0.72rem',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {starter}
+                  </button>
+                ))}
+              </div>
+
+              {chatError && (
+                <div
+                  className="mono"
+                  style={{
+                    background: '#2a1615',
+                    border: '1px solid #8f352e',
+                    borderRadius: 10,
+                    padding: '0.7rem 0.9rem',
+                    color: '#ffb4ad',
+                    fontSize: '0.75rem',
+                  }}
+                >
+                  LIVE AI ERROR: {chatError}
+                </div>
+              )}
+
+              <div
+                style={{
+                  flex: 1,
+                  minHeight: 280,
+                  maxHeight: 420,
+                  overflowY: 'auto',
+                  background: '#08090c',
+                  border: '1px solid #242730',
+                  borderRadius: 14,
+                  padding: '1rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.75rem',
+                }}
+              >
+                {chatMessages.length === 0 ? (
+                  <div style={{ color: '#8e939e', fontSize: '0.84rem', lineHeight: 1.55 }}>
+                    Ask any electronics design, voltage-divider, thermal budget, datasheet, or embedded C++ question below.
+                    Every request triggers real Hybrid RAG retrieval (curated datasheets + uploaded PDFs) and sends your active BOM/pins/firmware to your selected NVIDIA NIM model.
+                  </div>
+                ) : (
+                  chatMessages.map((msg, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                        maxWidth: '88%',
+                        background: msg.role === 'user' ? '#0b5fff' : '#151821',
+                        border: msg.role === 'user' ? 'none' : '1px solid #293040',
+                        borderRadius: 12,
+                        padding: '0.75rem 0.95rem',
+                        fontSize: '0.84rem',
+                        lineHeight: 1.55,
+                        whiteSpace: 'pre-wrap',
+                        color: '#fff',
+                      }}
+                    >
+                      {msg.role === 'assistant' && (
+                        <div className="mono" style={{ fontSize: '0.64rem', color: '#8bffbd', marginBottom: 5 }}>
+                          {msg.model || selectedModel}
+                          {msg.total_tokens ? ` • ${msg.total_tokens} tokens` : ''}
+                          {msg.rag_context?.length ? ` • ${msg.rag_context.length} RAG citations` : ''}
+                        </div>
+                      )}
+                      {msg.content}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSendChat();
+                }}
+                style={{ display: 'flex', gap: '0.55rem' }}
+              >
+                <input
+                  type="text"
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  placeholder="Ask your Electronics AI Copilot (e.g. calculate R_pullup, debug SCD41, check AMS1117 heat)..."
+                  style={{
+                    flex: 1,
+                    background: '#15171e',
+                    border: '1px solid #2c313d',
+                    borderRadius: 10,
+                    padding: '0.68rem 0.9rem',
+                    color: '#fff',
+                    fontSize: '0.86rem',
+                  }}
+                />
+                <button
+                  type="submit"
+                  disabled={chatLoading || !chatInput.trim()}
+                  style={{
+                    padding: '0.68rem 1.15rem',
+                    borderRadius: 10,
+                    border: 0,
+                    background: '#0b5fff',
+                    color: '#fff',
+                    fontSize: '0.84rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <Send size={14} /> {chatLoading ? 'Thinking...' : 'Send'}
+                </button>
+              </form>
             </div>
           )}
         </div>

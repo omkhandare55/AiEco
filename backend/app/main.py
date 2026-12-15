@@ -31,10 +31,13 @@ from .exporters import (
 )
 from .finetune_logger import get_finetune_stats, record_verified_trace
 from .nvidia_client import (
+    DEFAULT_ACTIVE_MODEL,
     autofix_firmware_with_nvidia,
+    chat_with_nvidia_slm,
     fetch_nvidia_models,
     generate_with_nvidia_slm,
     resolve_api_key,
+    test_nvidia_chat_model,
 )
 from .pdf_rag import ingest_datasheet_pdf, retrieve_datasheet_passages
 from .physics_verifier import (
@@ -78,7 +81,7 @@ app.add_middleware(
 
 class GenerateBuildRequest(BaseModel):
     prompt: str = Field(..., min_length=4, max_length=800)
-    model: str = Field(default="meta/llama-3.1-8b-instruct")
+    model: str = Field(default=DEFAULT_ACTIVE_MODEL)
     template_hint: str | None = None
     supply_voltage_v: float = Field(default=5.0, ge=1.8, le=48.0)
 
@@ -89,7 +92,7 @@ class VerifyFirmwareRequest(BaseModel):
     expected_pins: dict[str, str] | None = None
     bom: list[dict[str, Any]] | None = None
     auto_fix: bool = False
-    model: str = "qwen/qwen2.5-coder-32b-instruct"
+    model: str = DEFAULT_ACTIVE_MODEL
     prompt_context: str = "embedded device firmware"
 
 
@@ -103,14 +106,25 @@ class CompileFirmwareRequest(BaseModel):
 
 class LoopRequest(BaseModel):
     prompt: str = Field(..., min_length=4, max_length=800)
-    model: str = Field(default="meta/llama-3.1-8b-instruct")
-    repair_model: str = Field(default="qwen/qwen2.5-coder-32b-instruct")
+    model: str = Field(default=DEFAULT_ACTIVE_MODEL)
+    repair_model: str = Field(default=DEFAULT_ACTIVE_MODEL)
     max_rounds: int = Field(default=3, ge=1, le=5)
     template_hint: str | None = None
     supply_voltage_v: float = Field(default=5.0, ge=1.8, le=48.0)
     initial_code: str | None = None
     save_for_finetune: bool = True
     use_real_compiler: bool = False
+
+
+class ChatRequest(BaseModel):
+    messages: list[dict[str, str]] = Field(..., min_length=1)
+    model: str = Field(default=DEFAULT_ACTIVE_MODEL)
+    blueprint: dict[str, Any] | None = None
+    use_rag: bool = True
+
+
+class ModelTestRequest(BaseModel):
+    model: str = Field(default=DEFAULT_ACTIVE_MODEL)
 
 
 class SaveProjectRequest(BaseModel):
@@ -176,6 +190,36 @@ def health() -> dict[str, Any]:
 @app.get("/api/models")
 async def models(x_nvidia_api_key: str | None = Header(default=None)) -> dict[str, Any]:
     return await fetch_nvidia_models(api_key=x_nvidia_api_key)
+
+
+@app.post("/api/models/test")
+async def models_test(
+    req: ModelTestRequest,
+    x_nvidia_api_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    return await test_nvidia_chat_model(model=req.model, api_key=x_nvidia_api_key)
+
+
+@app.post("/api/chat")
+async def engineering_chat(
+    req: ChatRequest,
+    x_nvidia_api_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    latest_user = next(
+        (m.get("content", "") for m in reversed(req.messages) if m.get("role") == "user"),
+        "",
+    )
+    rag_query = f"{latest_user} {req.blueprint.get('title', '') if req.blueprint else ''}".strip()
+    rag_chunks: list[str] = []
+    if req.use_rag and rag_query:
+        rag_chunks, _ = await _gather_hybrid_rag(rag_query, x_nvidia_api_key)
+    return await chat_with_nvidia_slm(
+        messages=req.messages,
+        model=req.model,
+        rag_chunks=rag_chunks,
+        active_blueprint=req.blueprint,
+        api_key=x_nvidia_api_key,
+    )
 
 
 @app.get("/api/templates")
