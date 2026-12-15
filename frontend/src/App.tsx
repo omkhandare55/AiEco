@@ -4,7 +4,7 @@ import { Navbar } from './components/Navbar';
 import { NvidiaKeyModal } from './components/NvidiaKeyModal';
 import { SavedProjectsModal } from './components/SavedProjectsModal';
 import { SiteFooter } from './components/SiteFooter';
-import { FALLBACK_BUILD_RESPONSE, HERO_EXAMPLE_PROMPTS, TEMPLATE_GALLERY } from './data/fallbackData';
+import { FALLBACK_BUILD_RESPONSE, HERO_EXAMPLE_PROMPTS, TEMPLATE_GALLERY, CURATED_MODELS } from './data/fallbackData';
 import { ComponentDetailPage } from './pages/ComponentDetailPage';
 import { ComponentsCatalogPage } from './pages/ComponentsCatalogPage';
 import { HomePage } from './pages/HomePage';
@@ -16,7 +16,7 @@ import {
   getSavedNvidiaKey,
   runBuildTestRepairLoop,
 } from './services/api';
-import { GenerateBuildResponse, TemplateGalleryItem, WorkspaceTabId } from './types/hardware';
+import { GenerateBuildResponse, NvidiaModelOption, TemplateGalleryItem, WorkspaceTabId } from './types/hardware';
 
 function RouteTabSync({ onSyncTab }: { onSyncTab: (tab: WorkspaceTabId) => void }) {
   const { pathname } = useLocation();
@@ -37,6 +37,7 @@ function RouteTabSync({ onSyncTab }: { onSyncTab: (tab: WorkspaceTabId) => void 
 export default function App() {
   const [prompt, setPrompt] = useState(HERO_EXAMPLE_PROMPTS[0].prompt);
   const [selectedModel, setSelectedModel] = useState('meta/llama-3.3-70b-instruct');
+  const [availableModels, setAvailableModels] = useState<NvidiaModelOption[]>(CURATED_MODELS);
   const [templates, setTemplates] = useState<TemplateGalleryItem[]>(TEMPLATE_GALLERY);
   const [build, setBuild] = useState<GenerateBuildResponse>(FALLBACK_BUILD_RESPONSE);
   const [activeTab, setActiveTab] = useState<WorkspaceTabId>('prototype');
@@ -52,6 +53,13 @@ export default function App() {
     fetchNvidiaModelsStatus().then((res) => {
       setHasKey(res.has_api_key);
       setLiveConnected(res.live_connected);
+      if (res.curated_models?.length) {
+        setAvailableModels(res.curated_models);
+        const ids = new Set(res.curated_models.map((m) => m.id));
+        if (res.recommended_model && !ids.has(selectedModel)) {
+          setSelectedModel(res.recommended_model);
+        }
+      }
     });
   }, []);
 
@@ -103,6 +111,7 @@ export default function App() {
               onPromptChange={setPrompt}
               selectedModel={selectedModel}
               onSelectModel={setSelectedModel}
+              models={availableModels}
               templates={templates}
               build={build}
               activeTab={activeTab}
@@ -124,6 +133,7 @@ export default function App() {
               onTabChange={setActiveTab}
               selectedModel={selectedModel}
               onSelectModel={setSelectedModel}
+              models={availableModels}
               isGenerating={isGenerating}
               onGenerateBuild={handleGenerateBuild}
               onOpenKeyModal={() => setKeyModalOpen(true)}
@@ -140,6 +150,7 @@ export default function App() {
               onTabChange={setActiveTab}
               selectedModel={selectedModel}
               onSelectModel={setSelectedModel}
+              models={availableModels}
               isGenerating={isGenerating}
               onGenerateBuild={handleGenerateBuild}
               onOpenKeyModal={() => setKeyModalOpen(true)}
@@ -156,6 +167,7 @@ export default function App() {
               onTabChange={setActiveTab}
               selectedModel={selectedModel}
               onSelectModel={setSelectedModel}
+              models={availableModels}
               isGenerating={isGenerating}
               onGenerateBuild={handleGenerateBuild}
               onOpenKeyModal={() => setKeyModalOpen(true)}
@@ -172,6 +184,7 @@ export default function App() {
               onTabChange={setActiveTab}
               selectedModel={selectedModel}
               onSelectModel={setSelectedModel}
+              models={availableModels}
               isGenerating={isGenerating}
               onGenerateBuild={handleGenerateBuild}
               onOpenKeyModal={() => setKeyModalOpen(true)}
@@ -188,6 +201,7 @@ export default function App() {
               onTabChange={setActiveTab}
               selectedModel={selectedModel}
               onSelectModel={setSelectedModel}
+              models={availableModels}
               isGenerating={isGenerating}
               onGenerateBuild={handleGenerateBuild}
               onOpenKeyModal={() => setKeyModalOpen(true)}
@@ -204,6 +218,7 @@ export default function App() {
               onTabChange={setActiveTab}
               selectedModel={selectedModel}
               onSelectModel={setSelectedModel}
+              models={availableModels}
               isGenerating={isGenerating}
               onGenerateBuild={handleGenerateBuild}
               onOpenKeyModal={() => setKeyModalOpen(true)}
@@ -220,6 +235,7 @@ export default function App() {
               onTabChange={setActiveTab}
               selectedModel={selectedModel}
               onSelectModel={setSelectedModel}
+              models={availableModels}
               isGenerating={isGenerating}
               onGenerateBuild={handleGenerateBuild}
               onOpenKeyModal={() => setKeyModalOpen(true)}
@@ -244,9 +260,11 @@ export default function App() {
         onClose={() => setKeyModalOpen(false)}
         selectedModel={selectedModel}
         onSelectModel={setSelectedModel}
-        onStatusUpdated={(k, live) => {
+        onStatusUpdated={(k, live, liveModels, recModel) => {
           setHasKey(k);
           setLiveConnected(live);
+          if (liveModels?.length) setAvailableModels(liveModels);
+          if (recModel) setSelectedModel(recModel);
         }}
       />
 

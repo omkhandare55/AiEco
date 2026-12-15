@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { Component3DSimulator } from '../components/Component3DSimulator';
 import { WorkspaceStage } from '../components/WorkspaceStage';
 import { LedMatrixFooterCta } from '../components/LedMatrixFooterCta';
-import { GenerateBuildResponse, WorkspaceTabId } from '../types/hardware';
+import { GenerateBuildResponse, NvidiaModelOption, WorkspaceTabId } from '../types/hardware';
 
 interface SpecialtyPageProps {
   mode: 'electronics' | 'mechanical' | 'build' | 'simulate' | 'circuit-design' | 'perfboard-layout';
@@ -13,6 +13,7 @@ interface SpecialtyPageProps {
   onTabChange: (tab: WorkspaceTabId) => void;
   selectedModel: string;
   onSelectModel: (modelId: string) => void;
+  models?: NvidiaModelOption[];
   isGenerating: boolean;
   onGenerateBuild: (promptText: string, modelId?: string) => void;
   onOpenKeyModal: () => void;
@@ -73,6 +74,7 @@ export function SpecialtyPage({
   onTabChange,
   selectedModel,
   onSelectModel,
+  models,
   isGenerating,
   onGenerateBuild,
   onOpenKeyModal,
@@ -256,6 +258,7 @@ export function SpecialtyPage({
         onTabChange={onTabChange}
         selectedModel={selectedModel}
         onSelectModel={onSelectModel}
+        models={models}
         onRegenerate={(modelId) => onGenerateBuild(build.blueprint.prompt, modelId)}
         isGenerating={isGenerating}
         onOpenKeyModal={onOpenKeyModal}

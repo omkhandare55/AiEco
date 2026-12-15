@@ -258,6 +258,7 @@ export async function fetchNvidiaModelsStatus(): Promise<{
   base_url: string;
   has_api_key: boolean;
   live_connected: boolean;
+  recommended_model?: string;
   curated_models: NvidiaModelOption[];
   live_model_count: number;
   error?: string | null;

@@ -4,13 +4,14 @@ import { LedMatrixFooterCta } from '../components/LedMatrixFooterCta';
 import { TemplateArtwork } from '../components/TemplateArtwork';
 import { WorkspaceStage } from '../components/WorkspaceStage';
 import { CURATED_MODELS, HERO_EXAMPLE_PROMPTS } from '../data/fallbackData';
-import { GenerateBuildResponse, TemplateGalleryItem, WorkspaceTabId } from '../types/hardware';
+import { GenerateBuildResponse, NvidiaModelOption, TemplateGalleryItem, WorkspaceTabId } from '../types/hardware';
 
 interface HomePageProps {
   prompt: string;
   onPromptChange: (val: string) => void;
   selectedModel: string;
   onSelectModel: (modelId: string) => void;
+  models?: NvidiaModelOption[];
   templates: TemplateGalleryItem[];
   build: GenerateBuildResponse;
   activeTab: WorkspaceTabId;
@@ -49,6 +50,7 @@ export function HomePage({
   onPromptChange,
   selectedModel,
   onSelectModel,
+  models,
   templates,
   build,
   activeTab,
@@ -59,6 +61,7 @@ export function HomePage({
   onOpenKeyModal,
 }: HomePageProps) {
   const railRef = useRef<HTMLDivElement | null>(null);
+  const modelList = models && models.length > 0 ? models : CURATED_MODELS;
 
   const scrollRail = (dir: -1 | 1) => {
     if (!railRef.current) return;
@@ -110,7 +113,7 @@ export function HomePage({
                   value={selectedModel}
                   onChange={(e) => onSelectModel(e.target.value)}
                 >
-                  {CURATED_MODELS.map((m) => (
+                  {modelList.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.label}
                     </option>
@@ -239,6 +242,7 @@ export function HomePage({
         onTabChange={onTabChange}
         selectedModel={selectedModel}
         onSelectModel={onSelectModel}
+        models={modelList}
         onRegenerate={(modelId) => onGenerateBuild(prompt, modelId, build.blueprint.id)}
         isGenerating={isGenerating}
         onOpenKeyModal={onOpenKeyModal}

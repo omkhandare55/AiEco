@@ -14,7 +14,12 @@ interface NvidiaKeyModalProps {
   onClose: () => void;
   selectedModel: string;
   onSelectModel: (modelId: string) => void;
-  onStatusUpdated: (hasKey: boolean, liveConnected: boolean) => void;
+  onStatusUpdated: (
+    hasKey: boolean,
+    liveConnected: boolean,
+    liveModels?: NvidiaModelOption[],
+    recommendedModel?: string,
+  ) => void;
 }
 
 export function NvidiaKeyModal({
@@ -68,7 +73,12 @@ export function NvidiaKeyModal({
     }
 
     setTesting(false);
-    onStatusUpdated(res.has_api_key, chatLive);
+    onStatusUpdated(
+      res.has_api_key,
+      chatLive,
+      res.curated_models,
+      probeMsg && chatLive ? undefined : res.recommended_model,
+    );
     setStatusNote(probeMsg || 'Key saved for this browser session.');
   };
 

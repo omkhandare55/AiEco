@@ -106,6 +106,7 @@ export function ComponentDetailPage({ onLoadPromptIntoStudio }: ComponentDetailP
               componentSlug={comp.slug}
               partNumber={comp.part_number}
               title={comp.name}
+              interfaceType={comp.interface}
               voltageRange={comp.voltage_range}
             />
           </div>

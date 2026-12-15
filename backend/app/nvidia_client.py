@@ -73,9 +73,12 @@ def resolve_api_key(override_key: str | None = None) -> str:
     return candidate
 
 
+_VERIFIED_WORKING_MODEL: str | None = None
+
+
 def _extract_json_block(raw_text: str) -> dict[str, Any] | None:
     """Robustly parse raw JSON or markdown-fenced JSON from SLM completions."""
-    cleaned = raw_text.strip()
+    cleaned = re.sub(r"<think>[\s\S]*?</think>", "", raw_text, flags=re.IGNORECASE).strip()
     if cleaned.startswith("```"):
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
         cleaned = re.sub(r"\s*```$", "", cleaned)
@@ -95,8 +98,56 @@ def _extract_json_block(raw_text: str) -> dict[str, Any] | None:
 
 def _is_chat_candidate_id(model_id: str) -> bool:
     low = model_id.lower()
-    excluded = ("embed", "rerank", "reward", "guard", "vision", "parse", "ocr", "flux", "sdxl", "audio", "whisper", "neva", "paligemma")
+    excluded = (
+        "embed",
+        "rerank",
+        "reward",
+        "guard",
+        "vision",
+        "parse",
+        "ocr",
+        "flux",
+        "sdxl",
+        "audio",
+        "whisper",
+        "neva",
+        "paligemma",
+        "starcoder",
+        "codellama",
+        "deplot",
+        "kosmos",
+    )
     return not any(tok in low for tok in excluded)
+
+
+def _score_live_chat_model(model_id: str) -> tuple[int, str]:
+    low = model_id.lower()
+    score = 0
+    if "instruct" in low or "chat" in low or "reasoning" in low:
+        score += 40
+    if "nemotron" in low:
+        score += 35
+    if "llama-3.3" in low or "llama-4" in low or "llama-3.1" in low or "llama-3.2" in low:
+        score += 30
+    elif "llama" in low:
+        score += 20
+    if "qwen" in low:
+        score += 28
+    if "mistral-large" in low or "mistral" in low:
+        score += 24
+    if "deepseek" in low:
+        score += 22
+    if "phi" in low or "gemma" in low:
+        score += 18
+    if "omni" in low:
+        score -= 5
+    return (-score, low)
+
+
+def _rank_live_chat_candidates(live_ids: list[str], failed_model: str = "") -> list[str]:
+    candidates = [mid for mid in live_ids if mid != failed_model and _is_chat_candidate_id(mid)]
+    candidates.sort(key=_score_live_chat_model)
+    return candidates
 
 
 async def _fetch_live_chat_ids(client: httpx.AsyncClient, base_url: str, key: str) -> list[str]:
@@ -118,24 +169,6 @@ async def _fetch_live_chat_ids(client: httpx.AsyncClient, base_url: str, key: st
         return []
 
 
-def _pick_live_fallback_model(live_ids: list[str], failed_model: str) -> str | None:
-    preferred = [
-        "meta/llama-3.3-70b-instruct",
-        "qwen/qwen3-coder-480b-a35b-instruct",
-        "nvidia/llama-3.1-nemotron-70b-instruct",
-        "deepseek-ai/deepseek-r1",
-        "meta/llama-3.1-70b-instruct",
-        "mistralai/mistral-large-2-instruct",
-    ]
-    for cand in preferred:
-        if cand != failed_model and cand in live_ids:
-            return cand
-    for mid in live_ids:
-        if mid != failed_model and ("instruct" in mid.lower() or "coder" in mid.lower() or "llama" in mid.lower() or "qwen" in mid.lower()):
-            return mid
-    return next((mid for mid in live_ids if mid != failed_model), None)
-
-
 async def _post_chat_with_live_fallback(
     *,
     base_url: str,
@@ -147,38 +180,51 @@ async def _post_chat_with_live_fallback(
     top_p: float = 0.9,
     timeout: float = 45.0,
 ) -> tuple[httpx.Response, str]:
-    """Call /chat/completions; if model slug is deprecated (404/410), auto-resolve an active NIM model once."""
-    active_model = model.strip() or DEFAULT_ACTIVE_MODEL
+    """Call /chat/completions; if requested slug is deprecated/404, iterate ranked live NIM models."""
+    global _VERIFIED_WORKING_MODEL
+    requested = model.strip() or _VERIFIED_WORKING_MODEL or DEFAULT_ACTIVE_MODEL
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+
     async with httpx.AsyncClient(timeout=timeout) as client:
         resp = await client.post(
             f"{base_url}/chat/completions",
             headers=headers,
             json={
-                "model": active_model,
+                "model": requested,
                 "messages": messages,
                 "temperature": temperature,
                 "top_p": top_p,
                 "max_tokens": max_tokens,
             },
         )
-        if resp.status_code in (400, 404, 410):
+        if resp.status_code == 200:
+            _VERIFIED_WORKING_MODEL = requested
+            return resp, requested
+
+        if resp.status_code in (400, 404, 410, 422):
             live_ids = await _fetch_live_chat_ids(client, base_url, key)
-            fallback_model = _pick_live_fallback_model(live_ids, active_model)
-            if fallback_model:
-                active_model = fallback_model
-                resp = await client.post(
+            ranked = _rank_live_chat_candidates(live_ids, failed_model=requested)
+            if _VERIFIED_WORKING_MODEL and _VERIFIED_WORKING_MODEL != requested:
+                ranked = [_VERIFIED_WORKING_MODEL] + [m for m in ranked if m != _VERIFIED_WORKING_MODEL]
+
+            for candidate in ranked[:5]:
+                trial = await client.post(
                     f"{base_url}/chat/completions",
                     headers=headers,
                     json={
-                        "model": active_model,
+                        "model": candidate,
                         "messages": messages,
                         "temperature": temperature,
                         "top_p": top_p,
                         "max_tokens": max_tokens,
                     },
                 )
-        return resp, active_model
+                if trial.status_code == 200:
+                    _VERIFIED_WORKING_MODEL = candidate
+                    return trial, candidate
+                resp = trial
+                requested = candidate
+        return resp, requested
 
 
 async def fetch_nvidia_models(api_key: str | None = None) -> dict[str, Any]:
@@ -209,38 +255,44 @@ async def fetch_nvidia_models(api_key: str | None = None) -> dict[str, Any]:
         except Exception as exc:
             error_note = str(exc)
 
+    recommended_model = _VERIFIED_WORKING_MODEL or DEFAULT_ACTIVE_MODEL
     merged_models = list(CURATED_NVIDIA_MODELS)
     if live_ids:
-        curated_ids = {m["id"] for m in merged_models}
+        ranked_live = _rank_live_chat_candidates(live_ids)
+        curated_map = {m["id"]: m for m in CURATED_NVIDIA_MODELS}
         live_set = set(live_ids)
+        # Keep only curated entries that actually exist on live NIM, then add ranked live catalog endpoints
         merged_models = [
-            {
-                **m,
-                "tier": f"{m['tier']} • Verified Live" if m["id"] in live_set else f"{m['tier']} • Unlisted",
-            }
-            for m in merged_models
+            {**m, "tier": f"{m['tier']} • Live"}
+            for m in CURATED_NVIDIA_MODELS
+            if m["id"] in live_set
         ]
-        # Append up to 12 additional live NIM instruct/coder models directly from NVIDIA catalog
-        extras = [
-            mid
-            for mid in live_ids
-            if mid not in curated_ids
-            and any(k in mid.lower() for k in ("llama", "qwen", "nemotron", "mistral", "deepseek", "phi"))
-        ][:12]
-        for eid in extras:
+        seen = {m["id"] for m in merged_models}
+        for eid in ranked_live[:25]:
+            if eid in seen:
+                continue
+            seen.add(eid)
             merged_models.append(
-                {
-                    "id": eid,
-                    "label": eid,
-                    "tier": "NIM Live Catalog",
-                    "best_for": "Live model discovered directly from integrate.api.nvidia.com/v1/models",
-                }
+                curated_map.get(
+                    eid,
+                    {
+                        "id": eid,
+                        "label": eid,
+                        "tier": "NIM Live Catalog",
+                        "best_for": "Active model discovered from integrate.api.nvidia.com/v1/models",
+                    },
+                )
             )
+        if _VERIFIED_WORKING_MODEL and _VERIFIED_WORKING_MODEL in live_set:
+            recommended_model = _VERIFIED_WORKING_MODEL
+        elif merged_models:
+            recommended_model = merged_models[0]["id"]
 
     return {
         "base_url": base_url,
         "has_api_key": bool(key),
         "live_connected": live_connected,
+        "recommended_model": recommended_model,
         "curated_models": merged_models,
         "live_model_count": len(live_ids),
         "live_sample_ids": live_ids[:40],
@@ -374,7 +426,8 @@ async def chat_with_nvidia_slm(
             }
 
         payload = resp.json()
-        reply_text = ((payload.get("choices") or [{}])[0].get("message") or {}).get("content", "").strip()
+        raw_reply = ((payload.get("choices") or [{}])[0].get("message") or {}).get("content", "").strip()
+        reply_text = re.sub(r"<think>[\s\S]*?</think>", "", raw_reply, flags=re.IGNORECASE).strip() or raw_reply
         if not reply_text:
             return {
                 "ok": False,

@@ -35,6 +35,7 @@ import {
   CompilerResult,
   GenerateBuildResponse,
   LoopRound,
+  NvidiaModelOption,
   PhysicsAnalysisCard,
   WorkspaceTabId,
 } from '../types/hardware';
@@ -53,6 +54,7 @@ interface WorkspaceStageProps {
   onTabChange: (tab: WorkspaceTabId) => void;
   selectedModel: string;
   onSelectModel: (modelId: string) => void;
+  models?: NvidiaModelOption[];
   onRegenerate: (modelId: string) => void;
   isGenerating: boolean;
   onOpenKeyModal: () => void;
@@ -124,11 +126,13 @@ export function WorkspaceStage({
   onTabChange,
   selectedModel,
   onSelectModel,
+  models,
   onRegenerate,
   isGenerating,
   onOpenKeyModal,
 }: WorkspaceStageProps) {
   const bp = build.blueprint;
+  const modelList = models && models.length > 0 ? models : CURATED_MODELS;
 
   // Interactive viewport state
   const [orbit, setOrbit] = useState({ rx: -18, ry: 22 });
@@ -163,7 +167,11 @@ export function WorkspaceStage({
   const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
   const [loopHistory, setLoopHistory] = useState<LoopRound[]>(build.loop_history || []);
   const [loopRunning, setLoopRunning] = useState(false);
-  const [repairModel, setRepairModel] = useState('meta/llama-3.3-70b-instruct');
+  const [repairModel, setRepairModel] = useState(selectedModel || 'meta/llama-3.3-70b-instruct');
+
+  useEffect(() => {
+    setRepairModel(selectedModel);
+  }, [selectedModel]);
   const [maxRounds, setMaxRounds] = useState(3);
   const [saveForFinetune, setSaveForFinetune] = useState(true);
   const [useRealCompiler, setUseRealCompiler] = useState(false);
@@ -1708,7 +1716,7 @@ export function WorkspaceStage({
                       fontSize: '0.78rem',
                     }}
                   >
-                    {CURATED_MODELS.map((m) => (
+                    {modelList.map((m) => (
                       <option key={m.id} value={m.id}>{m.label}</option>
                     ))}
                   </select>
@@ -1882,9 +1890,9 @@ export function WorkspaceStage({
                         fontSize: '0.7rem',
                       }}
                     >
-                      {CURATED_MODELS.map((m) => (
+                      {modelList.map((m) => (
                         <option key={m.id} value={m.id}>
-                          {m.id.split('/')[1]}
+                          {m.id.split('/')[1] || m.id}
                         </option>
                       ))}
                     </select>
@@ -2061,7 +2069,7 @@ export function WorkspaceStage({
                       fontSize: '0.76rem',
                     }}
                   >
-                    {CURATED_MODELS.map((m) => (
+                    {modelList.map((m) => (
                       <option key={m.id} value={m.id}>{m.label}</option>
                     ))}
                   </select>

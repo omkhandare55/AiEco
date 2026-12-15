@@ -60,6 +60,16 @@ def test_health_and_catalog() -> None:
 
 
 def test_chat_refuses_cleanly_without_key(monkeypatch: Any) -> None:
+    from app.nvidia_client import _is_chat_candidate_id, _rank_live_chat_candidates
+
+    assert _is_chat_candidate_id("bigcode/starcoder2-15b") is False
+    assert _is_chat_candidate_id("mistralai/mistral-large-4-1t-a52b") is True
+    ranked = _rank_live_chat_candidates(
+        ["bigcode/starcoder2-15b", "mistralai/mistral-large-4-1t-a52b", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"]
+    )
+    assert "bigcode/starcoder2-15b" not in ranked
+    assert len(ranked) == 2
+
     monkeypatch.setenv("NVIDIA_API_KEY", "")
     res = client.post(
         "/api/chat",

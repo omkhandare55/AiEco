@@ -15,27 +15,30 @@ export interface Component3DSimulatorProps {
   partNumber: string;
   title: string;
   subtitle?: string;
+  interfaceType?: string;
   mcu?: string;
   pins?: Record<string, string>;
   voltageRange?: string;
   onTelemetryTick?: (line: string) => void;
 }
 
-type SimKind = 'co2' | 'motor' | 'power' | 'display' | 'imu-rf';
+type SimKind = 'co2' | 'motor' | 'power' | 'display' | 'imu-rf' | 'ic-sensor';
 
 function detectSimKind(slug?: string, partNumber = '', title = ''): SimKind {
   const s = `${slug || ''} ${partNumber} ${title}`.toLowerCase();
   if (s.includes('scd41') || s.includes('co2') || s.includes('sht40')) return 'co2';
   if (s.includes('drv8316') || s.includes('as5048') || s.includes('quad') || s.includes('servo') || s.includes('robot') || s.includes('motor') || s.includes('stm32g4')) return 'motor';
-  if (s.includes('tps55289') || s.includes('bq25895') || s.includes('ina228') || s.includes('ap2112') || s.includes('si2301') || s.includes('bench') || s.includes('bms')) return 'power';
+  if (s.includes('tps55289') || s.includes('bq25895') || s.includes('ina228') || s.includes('ap2112') || s.includes('ams1117') || s.includes('lm2596') || s.includes('si2301') || s.includes('bench') || s.includes('bms')) return 'power';
   if (s.includes('ssd1306') || s.includes('ili9341') || s.includes('ws2812') || s.includes('ec11') || s.includes('oled') || s.includes('display')) return 'display';
-  return 'imu-rf';
+  if (s.includes('esp32') || s.includes('nrf52') || s.includes('nrf91') || s.includes('lora') || s.includes('wifi') || s.includes('ble')) return 'imu-rf';
+  return 'ic-sensor';
 }
 
 export function Component3DSimulator({
   componentSlug,
   partNumber,
   title,
+  interfaceType,
   mcu = 'ESP32-C3',
   pins,
   voltageRange,
@@ -134,6 +137,7 @@ export function Component3DSimulator({
     if (simKind === 'motor') return Math.round((26 + (targetRpm / 3600) * 44) * 10) / 10;
     if (simKind === 'co2') return irFlash ? 39.4 : 33.8;
     if (simKind === 'imu-rf') return rfPulse ? 48.2 : 34.5;
+    if (simKind === 'ic-sensor') return 29.4;
     return 36.2;
   })();
 
@@ -630,6 +634,33 @@ export function Component3DSimulator({
                 )}
               </div>
             )}
+
+            {simKind === 'ic-sensor' && (
+              <div
+                style={{
+                  width: 146,
+                  height: 98,
+                  borderRadius: 10,
+                  background: 'linear-gradient(145deg, #1b222e 0%, #10141c 100%)',
+                  border: '2px solid #2d9b6d',
+                  boxShadow: poweredOn ? '0 0 22px rgba(45, 155, 109, 0.32)' : '0 14px 26px rgba(0,0,0,0.55)',
+                  display: 'grid',
+                  placeItems: 'center',
+                  padding: '0.5rem',
+                  textAlign: 'center',
+                }}
+              >
+                <div className="mono" style={{ fontSize: '0.68rem', fontWeight: 800, color: '#fff' }}>
+                  {partNumber.slice(0, 14)}
+                </div>
+                <div className="mono" style={{ fontSize: '0.54rem', color: poweredOn ? '#8bffbd' : '#777b84' }}>
+                  {poweredOn ? (interfaceType || 'WIRE BUS ACTIVE').slice(0, 22) : 'POWER OFF'}
+                </div>
+                <div className="mono" style={{ fontSize: '0.52rem', color: '#9ec4ff' }}>
+                  3D SILICON PREVIEW
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -655,6 +686,7 @@ export function Component3DSimulator({
             {simKind === 'power' && `BUS VIN: ${vinVolts.toFixed(1)}V | LOAD: ${loadAmps.toFixed(1)}A | Tj: ${calcThermalC}°C`}
             {simKind === 'display' && `DISPLAY / DETENT: ${detentStep} | CHROMA: ${Math.round(rgbHue)}°`}
             {simKind === 'imu-rf' && `ATTITUDE P:${Math.round(orbit.rx)}° Y:${Math.round(orbit.ry % 360)}° | Tj: ${calcThermalC}°C`}
+            {simKind === 'ic-sensor' && `${partNumber} | ${interfaceType || 'Wired IC'} | Tj: ${calcThermalC}°C`}
           </span>
         </div>
 
